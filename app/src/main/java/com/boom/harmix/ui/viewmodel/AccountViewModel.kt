@@ -6,27 +6,29 @@ import androidx.lifecycle.viewModelScope
 import com.boom.harmix.auth.AccountSlot
 import com.boom.harmix.auth.GoogleAccountInfo
 import com.boom.harmix.auth.GoogleAccountsRepository
-import com.boom.harmix.core.NetworkMonitor
-import com.boom.harmix.core.OfflineException
 import com.boom.harmix.auth.UserSession
 import com.boom.harmix.auth.UserSessionRepository
+import com.boom.harmix.core.NetworkMonitor
+import com.boom.harmix.core.OfflineException
 import com.boom.harmix.data.cloud.ListeningHistoryRepository
-import com.boom.harmix.sync.YtMusicSyncRepository
+import com.boom.harmix.innertube.InnertubeRepository
+import com.boom.harmix.innertube.YtMusicSession
 import com.boom.harmix.sync.YtConsentRequiredException
+import com.boom.harmix.sync.YtMusicSyncRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
 sealed class SyncState {
     data object Idle : SyncState()
     data object Syncing : SyncState()
-    data class Done(val playlists: Int, val songs: Int) : SyncState()
+    data class Done(val playlists: Int, val songs: Int, val likedSongs: Int = 0) : SyncState()
     data class Failed(val message: String, val offline: Boolean) : SyncState()
     /** Google asked for extra consent — the screen must launch this intent. */
     data class NeedsConsent(val intent: Intent) : SyncState()
@@ -36,6 +38,7 @@ sealed class SyncState {
 class AccountViewModel @Inject constructor(
     private val accounts: GoogleAccountsRepository,
     private val ytSync: YtMusicSyncRepository,
+    private val innertubeRepository: InnertubeRepository,
     private val userSessionRepository: UserSessionRepository,
     private val listeningHistoryRepository: ListeningHistoryRepository,
     networkMonitor: NetworkMonitor
@@ -43,6 +46,7 @@ class AccountViewModel @Inject constructor(
 
     val mainAccount: StateFlow<GoogleAccountInfo?> = accounts.mainAccount
     val ytAccount: StateFlow<GoogleAccountInfo?> = accounts.ytAccount
+    val ytMusicSession: StateFlow<YtMusicSession?> = innertubeRepository.sessionFlow
     val authError: StateFlow<String?> = accounts.authError
 
     private val _syncState = MutableStateFlow<SyncState>(SyncState.Idle)
@@ -73,15 +77,42 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             val info = accounts.handleSignInResult(slot, data)
             if (info != null && slot == AccountSlot.YT_SYNC) {
-                // Playlists sync the moment the YouTube account connects.
                 syncNow()
             }
         }
     }
 
+    fun onYtMusicSessionCaptured(session: YtMusicSession) {
+        viewModelScope.launch {
+            _syncState.value = SyncState.Syncing
+            try {
+                innertubeRepository.verifyAndSaveSession(session)
+                val summary = withTimeout(45_000) { ytSync.syncPlaylists() }
+                _syncState.value = SyncState.Done(summary.playlists, summary.songs, summary.likedSongs)
+            } catch (e: OfflineException) {
+                _syncState.value = SyncState.Failed(e.message ?: "You're offline.", offline = true)
+            } catch (e: Exception) {
+                android.util.Log.e("HarmixSync", "YouTube Music connect/sync failed", e)
+                _syncState.value = SyncState.Failed(
+                    e.message ?: "YouTube Music sync failed.",
+                    offline = false
+                )
+            }
+        }
+    }
+
+    fun disconnectYtMusic() {
+        innertubeRepository.signOut()
+        accounts.signOut(AccountSlot.YT_SYNC)
+        _syncState.value = SyncState.Idle
+    }
+
     fun signOut(slot: AccountSlot) {
         accounts.signOut(slot)
-        if (slot == AccountSlot.YT_SYNC) _syncState.value = SyncState.Idle
+        if (slot == AccountSlot.YT_SYNC) {
+            innertubeRepository.signOut()
+            _syncState.value = SyncState.Idle
+        }
     }
 
     fun syncNow() {
@@ -89,13 +120,13 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _syncState.value = SyncState.Syncing
             _syncState.value = try {
-                val summary = withTimeout(20_000) { ytSync.syncPlaylists() }
-                SyncState.Done(summary.playlists, summary.songs)
+                val summary = withTimeout(45_000) { ytSync.syncPlaylists() }
+                SyncState.Done(summary.playlists, summary.songs, summary.likedSongs)
             } catch (e: YtConsentRequiredException) {
                 SyncState.NeedsConsent(e.intent)
             } catch (e: TimeoutCancellationException) {
                 android.util.Log.e("HarmixSync", "YouTube sync timed out", e)
-                SyncState.Failed("Timed out after 20s. Check your connection and try again.", offline = false)
+                SyncState.Failed("Timed out after 45s. Check your connection and try again.", offline = false)
             } catch (e: OfflineException) {
                 SyncState.Failed(e.message ?: "You're offline.", offline = true)
             } catch (e: Exception) {

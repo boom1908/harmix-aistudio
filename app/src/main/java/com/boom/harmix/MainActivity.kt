@@ -453,7 +453,7 @@ class MainActivity : ComponentActivity() {
                     controller?.pause()
                     clearSleepTimerState()
                 }
-                delay(500)
+                delay(if (controller?.isPlaying == true) 60L else 250L)
             }
         }
     }

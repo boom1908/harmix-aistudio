@@ -1,10 +1,12 @@
 package com.boom.harmix.sync
 
+import android.util.Log
 import com.boom.harmix.auth.GoogleAccountsRepository
 import com.boom.harmix.auth.YtTokenResult
 import com.boom.harmix.core.NetworkMonitor
 import com.boom.harmix.data.local.LibraryRepository
 import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.innertube.InnertubeRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -14,20 +16,26 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class SyncSummary(val playlists: Int, val songs: Int)
+data class SyncSummary(val playlists: Int, val songs: Int, val likedSongs: Int = 0)
 
 /** Google needs the user to approve the YouTube scope: launch [intent]. */
 class YtConsentRequiredException(val intent: android.content.Intent) :
     Exception("Google needs your permission to read YouTube playlists.")
 
 /**
- * Pulls the playlists of the *YouTube sync* Google account (never the main
- * Harmix account) and stores them through the active library backend. Signed-in
- * users therefore sync into their Firestore playlists.
+ * Syncs YouTube Music library into Harmix.
+ *
+ * Primary path: Pure Kotlin InnerTube (`InnertubeRepository`) using the user's
+ * YouTube Music WebView session. Syncs:
+ *  - YouTube Music Liked Music (`VLLM`) into Harmix Liked Songs + playlist
+ *  - All user-created AND saved YouTube Music playlists (`FEmusic_liked_playlists`)
+ *
+ * Legacy fallback: YouTube Data API v3 via Google OAuth if only an OAuth account is linked.
  */
 @Singleton
 class YtMusicSyncRepository @Inject constructor(
     private val accounts: GoogleAccountsRepository,
+    private val innertubeRepository: InnertubeRepository,
     private val libraryRepository: LibraryRepository,
     private val networkMonitor: NetworkMonitor
 ) {
@@ -40,11 +48,73 @@ class YtMusicSyncRepository @Inject constructor(
 
     suspend fun syncPlaylists(): SyncSummary = withContext(Dispatchers.IO) {
         networkMonitor.requireOnline()
+        if (innertubeRepository.isSignedIn) {
+            return@withContext syncViaInnertube()
+        }
+        syncViaLegacyYoutubeDataApi()
+    }
+
+    private suspend fun syncViaInnertube(): SyncSummary {
+        var playlistCount = 0
+        var songCount = 0
+        var likedCount = 0
+
+        // 1. Sync YouTube Music Liked Music (VLLM)
+        val likedTracks = runCatching { innertubeRepository.getLikedMusic(maxTracks = 200) }
+            .onFailure { Log.w(TAG, "Failed fetching YT Music Liked Music", it) }
+            .getOrDefault(emptyList())
+
+        if (likedTracks.isNotEmpty()) {
+            val likedPlaylistId = libraryRepository.getOrCreateRemotePlaylist(
+                remoteId = "ytm_VLLM",
+                name = "Liked Music (YT Music)"
+            )
+            playlistCount++
+            for (track in likedTracks) {
+                if (libraryRepository.addSongToPlaylistIfAbsent(likedPlaylistId, track)) {
+                    songCount++
+                }
+                if (!libraryRepository.isSongSaved(track.url)) {
+                    libraryRepository.saveSong(track)
+                    likedCount++
+                }
+            }
+        }
+
+        // 2. Sync all created AND saved YouTube Music playlists (FEmusic_liked_playlists)
+        val remotePlaylists = innertubeRepository.getLibraryPlaylists()
+        for (card in remotePlaylists) {
+            val localId = libraryRepository.getOrCreateRemotePlaylist(
+                remoteId = "ytm_${card.playlistId}",
+                name = "${card.title} (YT Music)"
+            )
+            playlistCount++
+            val tracks = runCatching {
+                innertubeRepository.fetchPlaylistTracksPaged(
+                    browseId = card.browseId,
+                    maxTracks = 200,
+                    useAuth = true
+                )
+            }.onFailure {
+                Log.w(TAG, "Failed fetching tracks for YT Music playlist ${card.title}", it)
+            }.getOrDefault(emptyList())
+
+            for (track in tracks) {
+                if (libraryRepository.addSongToPlaylistIfAbsent(localId, track)) {
+                    songCount++
+                }
+            }
+        }
+
+        return SyncSummary(playlists = playlistCount, songs = songCount, likedSongs = likedCount)
+    }
+
+    private suspend fun syncViaLegacyYoutubeDataApi(): SyncSummary {
         val token = when (val result = accounts.youtubeAccessToken()) {
             is YtTokenResult.Success -> result.token
             is YtTokenResult.NeedsConsent -> throw YtConsentRequiredException(result.intent)
             is YtTokenResult.NotConnected ->
-                throw IllegalStateException("Connect a Google account for YouTube Music sync first.")
+                throw IllegalStateException("Connect your YouTube Music account first.")
             is YtTokenResult.Error -> throw IllegalStateException(result.message)
         }
 
@@ -68,7 +138,6 @@ class YtMusicSyncRepository @Inject constructor(
                 val name = playlist.optJSONObject("snippet")?.optString("title").orEmpty()
                     .ifBlank { "YouTube playlist" }
 
-                // Merge instead of recreate: same remote playlist always maps to the same local row.
                 val localId = libraryRepository.getOrCreateRemotePlaylist(playlistId, "$name (YouTube)")
                 playlistCount++
                 songCount += importPlaylistItems(playlistId, localId, token)
@@ -76,7 +145,7 @@ class YtMusicSyncRepository @Inject constructor(
             pageToken = json.optString("nextPageToken").ifBlank { null }
         } while (pageToken != null)
 
-        SyncSummary(playlistCount, songCount)
+        return SyncSummary(playlistCount, songCount)
     }
 
     private suspend fun importPlaylistItems(
@@ -135,5 +204,9 @@ class YtMusicSyncRepository @Inject constructor(
             }
             return JSONObject(body)
         }
+    }
+
+    private companion object {
+        const val TAG = "HarmixYtmSync"
     }
 }

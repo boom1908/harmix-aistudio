@@ -1,22 +1,33 @@
 package com.boom.harmix.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,20 +39,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -49,31 +68,13 @@ import com.boom.harmix.auth.UserSession
 import com.boom.harmix.data.local.PlaylistUi
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.metadata.LyricsResult
+import com.boom.harmix.navigation.HarmixDestination
 import com.boom.harmix.navigation.HarmixNavHost
 import com.boom.harmix.navigation.bottomNavItemsFor
 import com.boom.harmix.playback.QueueItemUi
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.boom.harmix.navigation.HarmixDestination
 import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.OfflineBanner
 import com.boom.harmix.ui.components.SleepTimerBanner
-import com.boom.harmix.ui.theme.Charcoal
-import com.boom.harmix.ui.theme.CharcoalSurface
-import com.boom.harmix.ui.theme.GlassBorder
-import com.boom.harmix.ui.theme.GlassCharcoal
-import com.boom.harmix.ui.theme.GlassFill
 import com.boom.harmix.ui.theme.GlassFloatingBarBrush
 import com.boom.harmix.ui.theme.GlassSpecularBorder
 import com.boom.harmix.ui.theme.GlassTabPillBorder
@@ -83,6 +84,7 @@ import com.boom.harmix.ui.theme.PureBlack
 import com.boom.harmix.ui.theme.Slate
 import com.boom.harmix.ui.theme.SoftGrey
 import com.boom.harmix.ui.viewmodel.NetworkViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainScreen(
@@ -155,120 +157,240 @@ fun MainScreen(
     }
 
     val navController = rememberNavController()
-    var isFullPlayerExpanded by remember { mutableStateOf(false) }
-    val networkViewModel: NetworkViewModel = hiltViewModel()
-    val isOnline by networkViewModel.isOnline.collectAsState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
-    BackHandler(enabled = isFullPlayerExpanded) {
-        isFullPlayerExpanded = false
+    // Continuous 0f (collapsed) .. 1f (expanded) physics progress for silky 1:1 Now Playing sheet
+    val sheetProgress = remember { Animatable(0f) }
+    val sheetSpringSpec = remember {
+        spring<Float>(
+            dampingRatio = 0.88f,
+            stiffness = 340f
+        )
     }
 
-    Box(modifier = Modifier.fillMaxWidth().background(PureBlack)) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
-                    if (!isOnline) {
-                        OfflineBanner(onRetry = { networkViewModel.recheck() })
-                    }
-                    if (sleepTimerActive && sleepTimerRemainingMs > 0) {
-                        SleepTimerBanner(
-                            remainingMs = sleepTimerRemainingMs,
-                            onCancel = onCancelSleepTimer
-                        )
-                    }
-                }
-            },
-            bottomBar = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp)
-                ) {
-                    MiniPlayer(
-                        songTitle = currentSongTitle,
-                        artist = currentArtist,
-                        artworkUrl = currentArtworkUrl,
-                        isPlaying = isPlaying,
-                        isBuffering = isBuffering,
-                        onPlayPauseClick = onPlayPauseClick,
-                        onExpandClick = { isFullPlayerExpanded = true }
-                    )
-                    HarmixBottomBar(
-                        navController = navController,
-                        isGuest = isGuest
-                    )
-                }
-            }
-        ) { innerPadding ->
-            HarmixNavHost(
-                navController = navController,
-                playTrack = playTrack,
-                onPlayQueue = onPlayQueue,
-                isGuest = isGuest,
-                username = (sessionState as? UserSession.Authenticated)?.username,
-                onSignIn = onSignIn,
-                onSignOut = onSignOut,
-                onPlayNext = onPlayNext,
-                onAddToQueue = onAddToQueue,
-                onAddToPlaylistRequest = onAddToPlaylistRequest,
-                likedUrls = likedUrls,
-                onToggleLike = onToggleLikeForItem,
-                onOpenSettings = { navController.navigate("settings") },
-                onOpenListeningHistory = { navController.navigate("listening-history") },
-                metadataRepository = metadataRepository,
-                modifier = Modifier.padding(innerPadding)
+    fun expandPlayer() {
+        scope.launch {
+            sheetProgress.animateTo(1f, animationSpec = sheetSpringSpec)
+        }
+    }
+
+    fun collapsePlayer(initialVelocityNormalized: Float = 0f) {
+        scope.launch {
+            sheetProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+                initialVelocity = initialVelocityNormalized
             )
         }
+    }
 
-        AnimatedVisibility(
-            visible = isFullPlayerExpanded,
-            enter = slideInVertically(initialOffsetY = { fullHeight -> fullHeight }),
-            exit = slideOutVertically(targetOffsetY = { fullHeight -> fullHeight })
+    val networkViewModel: NetworkViewModel = hiltViewModel()
+    val isOnline by networkViewModel.isOnline.collectAsState()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val hideChrome = currentRoute == "ytmusic-login"
+
+    BackHandler(enabled = sheetProgress.value > 0.05f) {
+        collapsePlayer()
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PureBlack)
+    ) {
+        val fullHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val progress = sheetProgress.value.coerceIn(0f, 1f)
+
+        // Underlying app gently scales back and rounds corners as Now Playing rises (Apple Music / BitChord depth)
+        val bgScale = 1f - 0.055f * progress
+        val bgCorner = (26f * progress).dp
+        val chromeSlidePx = with(density) { 44.dp.toPx() } * progress
+        val chromeAlpha = (1f - progress * 2.1f).coerceIn(0f, 1f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = bgScale
+                    scaleY = bgScale
+                    shape = RoundedCornerShape(bgCorner)
+                    clip = progress > 0.01f
+                    transformOrigin = TransformOrigin(0.5f, 0.5f)
+                }
         ) {
-            FullScreenPlayerScreen(
-                songTitle = currentSongTitle,
-                artist = currentArtist,
-                artworkUrl = currentArtworkUrl,
-                isPlaying = isPlaying,
-                isBuffering = isBuffering,
-                currentPositionMs = currentPositionMs,
-                durationMs = durationMs,
-                canSkipNext = canSkipNext,
-                canSkipPrevious = canSkipPrevious,
-                isGuest = isGuest,
-                isLiked = isLiked,
-                isShuffleOn = isShuffleOn,
-                repeatMode = repeatMode,
-                onToggleLike = onToggleLike,
-                onToggleShuffle = onToggleShuffle,
-                onCycleRepeat = onCycleRepeat,
-                queueItems = queueItems,
-                lyricsResult = lyricsResult,
-                onPlayPauseClick = onPlayPauseClick,
-                onSkipNext = onSkipNext,
-                onSkipPrevious = onSkipPrevious,
-                onSeekTo = onSeekTo,
-                onAddCurrentTrackToPlaylistRequest = {
-                    currentTrackForPlaylist?.let { onAddToPlaylistRequest(it) }
+            Scaffold(
+                containerColor = PureBlack,
+                topBar = {
+                    if (!hideChrome) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                        ) {
+                            if (!isOnline) {
+                                OfflineBanner(onRetry = { networkViewModel.recheck() })
+                            }
+                            if (sleepTimerActive && sleepTimerRemainingMs > 0) {
+                                SleepTimerBanner(
+                                    remainingMs = sleepTimerRemainingMs,
+                                    onCancel = onCancelSleepTimer
+                                )
+                            }
+                        }
+                    }
                 },
-                onQueueItemClick = onQueueItemClick,
-                onQueueItemRemove = onQueueItemRemove,
-                onLyricsClick = onLyricsClick,
-                onSelectLyricsProvider = onSelectLyricsProvider,
-                playbackSpeed = playbackSpeed,
-                onPlaybackSpeedChange = onPlaybackSpeedChange,
-                onSetSleepTimer = onSetSleepTimer,
-                sleepTimerActive = sleepTimerActive,
-                sleepTimerRemainingMs = sleepTimerRemainingMs,
-                onCancelSleepTimer = onCancelSleepTimer,
-                onCollapse = { isFullPlayerExpanded = false }
-            )
+                bottomBar = {
+                    if (!hideChrome) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(bottom = 8.dp)
+                                .graphicsLayer {
+                                    translationY = chromeSlidePx
+                                    alpha = chromeAlpha
+                                }
+                        ) {
+                            MiniPlayer(
+                                songTitle = currentSongTitle,
+                                artist = currentArtist,
+                                artworkUrl = currentArtworkUrl,
+                                isPlaying = isPlaying,
+                                isBuffering = isBuffering,
+                                onPlayPauseClick = onPlayPauseClick,
+                                onExpandClick = ::expandPlayer,
+                                onDragUpDelta = { deltaY ->
+                                    val next = (sheetProgress.value - deltaY / fullHeightPx).coerceIn(0f, 1f)
+                                    scope.launch { sheetProgress.snapTo(next) }
+                                },
+                                onDragUpEnd = { velocityY ->
+                                    if (velocityY < -700f || sheetProgress.value > 0.22f) {
+                                        val normVel = (-velocityY / fullHeightPx).coerceIn(-6f, 6f)
+                                        scope.launch {
+                                            sheetProgress.animateTo(
+                                                1f,
+                                                animationSpec = sheetSpringSpec,
+                                                initialVelocity = normVel
+                                            )
+                                        }
+                                    } else {
+                                        collapsePlayer()
+                                    }
+                                }
+                            )
+                            HarmixBottomBar(
+                                navController = navController,
+                                isGuest = isGuest
+                            )
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                HarmixNavHost(
+                    navController = navController,
+                    playTrack = playTrack,
+                    onPlayQueue = onPlayQueue,
+                    isGuest = isGuest,
+                    username = (sessionState as? UserSession.Authenticated)?.username,
+                    onSignIn = onSignIn,
+                    onSignOut = onSignOut,
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
+                    onAddToPlaylistRequest = onAddToPlaylistRequest,
+                    likedUrls = likedUrls,
+                    onToggleLike = onToggleLikeForItem,
+                    onOpenSettings = { navController.navigate("settings") },
+                    onOpenListeningHistory = { navController.navigate("listening-history") },
+                    onOpenYtMusicLogin = { navController.navigate("ytmusic-login") },
+                    metadataRepository = metadataRepository,
+                    modifier = if (hideChrome) Modifier.fillMaxSize() else Modifier.padding(innerPadding)
+                )
+            }
+
+            // Soft darkening scrim over main app while Now Playing rises
+            if (progress > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(PureBlack.copy(alpha = 0.55f * progress))
+                )
+            }
+        }
+
+        // Continuous physics-driven Now Playing sheet — mounted whenever progress > 0
+        if (progress > 0.001f) {
+            val sheetCorner = (34f * (1f - progress)).dp
+            val sheetScale = 0.96f + 0.04f * progress
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = fullHeightPx * (1f - progress)
+                        scaleX = sheetScale
+                        scaleY = sheetScale
+                        shape = RoundedCornerShape(
+                            topStart = sheetCorner,
+                            topEnd = sheetCorner
+                        )
+                        clip = progress < 0.995f
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                    }
+            ) {
+                FullScreenPlayerScreen(
+                    songTitle = currentSongTitle,
+                    artist = currentArtist,
+                    artworkUrl = currentArtworkUrl,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                    currentPositionMs = currentPositionMs,
+                    durationMs = durationMs,
+                    canSkipNext = canSkipNext,
+                    canSkipPrevious = canSkipPrevious,
+                    isGuest = isGuest,
+                    isLiked = isLiked,
+                    isShuffleOn = isShuffleOn,
+                    repeatMode = repeatMode,
+                    onToggleLike = onToggleLike,
+                    onToggleShuffle = onToggleShuffle,
+                    onCycleRepeat = onCycleRepeat,
+                    queueItems = queueItems,
+                    lyricsResult = lyricsResult,
+                    onPlayPauseClick = onPlayPauseClick,
+                    onSkipNext = onSkipNext,
+                    onSkipPrevious = onSkipPrevious,
+                    onSeekTo = onSeekTo,
+                    onAddCurrentTrackToPlaylistRequest = {
+                        currentTrackForPlaylist?.let { onAddToPlaylistRequest(it) }
+                    },
+                    onQueueItemClick = onQueueItemClick,
+                    onQueueItemRemove = onQueueItemRemove,
+                    onLyricsClick = onLyricsClick,
+                    onSelectLyricsProvider = onSelectLyricsProvider,
+                    playbackSpeed = playbackSpeed,
+                    onPlaybackSpeedChange = onPlaybackSpeedChange,
+                    onSetSleepTimer = onSetSleepTimer,
+                    sleepTimerActive = sleepTimerActive,
+                    sleepTimerRemainingMs = sleepTimerRemainingMs,
+                    onCancelSleepTimer = onCancelSleepTimer,
+                    onCollapse = { collapsePlayer() },
+                    onDragDelta = { deltaY ->
+                        val next = (sheetProgress.value - deltaY / fullHeightPx).coerceIn(0f, 1f)
+                        scope.launch { sheetProgress.snapTo(next) }
+                    },
+                    onDragEnd = { velocityY ->
+                        val shouldDismiss = velocityY > 850f || sheetProgress.value < 0.72f
+                        if (shouldDismiss) {
+                            val normVel = (-velocityY / fullHeightPx).coerceIn(-6f, 0f)
+                            collapsePlayer(initialVelocityNormalized = normVel)
+                        } else {
+                            expandPlayer()
+                        }
+                    }
+                )
+            }
         }
     }
 
@@ -290,7 +412,9 @@ private fun MiniPlayer(
     isPlaying: Boolean,
     isBuffering: Boolean,
     onPlayPauseClick: () -> Unit,
-    onExpandClick: () -> Unit
+    onExpandClick: () -> Unit,
+    onDragUpDelta: (Float) -> Unit = {},
+    onDragUpEnd: (velocityY: Float) -> Unit = {}
 ) {
     val idle = songTitle == "Nothing playing"
     val shape = RoundedCornerShape(22.dp)
@@ -302,8 +426,37 @@ private fun MiniPlayer(
             .clip(shape)
             .background(GlassFloatingBarBrush)
             .border(BorderStroke(1.dp, GlassSpecularBorder), shape)
+            .pointerInput(Unit) {
+                val velocityTracker = VelocityTracker()
+                var dragging = false
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        dragging = false
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        if (dragAmount < 0f || dragging) {
+                            dragging = true
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            change.consume()
+                            onDragUpDelta(dragAmount)
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragging) {
+                            onDragUpEnd(velocityTracker.calculateVelocity().y)
+                        }
+                        dragging = false
+                    },
+                    onDragCancel = {
+                        if (dragging) onDragUpEnd(0f)
+                        dragging = false
+                    }
+                )
+            }
             .clickable(onClick = onExpandClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            .testTag("mini_player_bar"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Artwork(artworkUrl, songTitle, modifier = Modifier.size(48.dp))
@@ -340,7 +493,8 @@ private fun MiniPlayer(
                     .size(42.dp)
                     .clip(CircleShape)
                     .background(Ivory)
-                    .clickable(onClick = onPlayPauseClick),
+                    .clickable(onClick = onPlayPauseClick)
+                    .testTag("mini_player_play_pause"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -363,31 +517,34 @@ private fun HarmixBottomBar(
     val currentDestination = navBackStackEntry?.destination
     val shape = RoundedCornerShape(26.dp)
 
-    // Map subroutes to parent tabs so that navigating to a playlist or account subscreen
-    // doesn't cause the bottom bar indicator to reset or jump to Home
+    // Map EVERY subroute cleanly to its parent tab so the glass pill NEVER gets stuck
     val currentRoute = currentDestination?.route
     val activeTabRoute = when {
         currentRoute == null -> null
+        currentRoute.startsWith("artist") -> HarmixDestination.Home.route
         currentRoute.startsWith("playlist") -> HarmixDestination.Library.route
-        currentRoute == "listening-history" || currentRoute == "settings" -> HarmixDestination.Account.route
+        currentRoute == "listening-history" ||
+            currentRoute == "settings" ||
+            currentRoute == "ytmusic-login" -> HarmixDestination.Account.route
         items.any { it.route == currentRoute } -> currentRoute
         else -> null
     }
 
     var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
-    if (activeTabRoute != null) {
-        val found = items.indexOfFirst { it.route == activeTabRoute }
-        if (found >= 0) {
-            selectedIndex = found
+    LaunchedEffect(activeTabRoute, items.size) {
+        if (activeTabRoute != null) {
+            val found = items.indexOfFirst { it.route == activeTabRoute }
+            if (found >= 0) {
+                selectedIndex = found
+            }
         }
     }
 
-    // Silky smooth sliding indicator with fast-out slow-in easing (280ms duration)
     val animatedIndex by animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = tween(
-            durationMillis = 280,
-            easing = FastOutSlowInEasing
+        animationSpec = spring(
+            dampingRatio = 0.85f,
+            stiffness = 380f
         ),
         label = "tab_slide"
     )
@@ -440,13 +597,21 @@ private fun HarmixBottomBar(
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(18.dp))
                         .clickable {
-                            navController.navigate(destination.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+                            selectedIndex = index
+                            val isReclickingActiveTabSubroute =
+                                activeTabRoute == destination.route && currentRoute != destination.route
+                            if (isReclickingActiveTabSubroute) {
+                                navController.popBackStack(destination.route, inclusive = false)
+                            } else {
+                                navController.navigate(destination.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
                         }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 4.dp)
+                        .testTag("bottom_tab_${destination.route}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {

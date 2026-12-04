@@ -97,7 +97,7 @@ fun HomeScreen(
     likedUrls: Set<String>,
     onToggleLike: (StreamItem) -> Unit,
     onOpenPlaylist: (Long) -> Unit = {},
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (ArtistUi) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var optionsSheetTarget by remember { mutableStateOf<StreamItem?>(null) }
@@ -221,7 +221,7 @@ private fun UserHomeContent(
     onMoreClick: (StreamItem) -> Unit,
     onToggleLike: (StreamItem) -> Unit,
     onOpenPlaylist: (Long) -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (ArtistUi) -> Unit,
     onSaveDailyMix: () -> Unit
 ) {
     LazyColumn(
@@ -373,7 +373,7 @@ private fun UserHomeContent(
                     items(artists) { artist ->
                         ArtistAvatarItem(
                             artist = artist,
-                            onClick = { onOpenArtist(artist.name) }
+                            onClick = { onOpenArtist(artist) }
                         )
                     }
                 }

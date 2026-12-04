@@ -1,7 +1,8 @@
 package com.boom.harmix.metadata
 
-import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.core.NetworkMonitor
+import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.lyrics.LyricsEngine
 import com.chaquo.python.PyException
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
@@ -10,7 +11,18 @@ import org.json.JSONArray
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class LyricLine(val timestampMs: Long, val text: String)
+data class LyricWord(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+data class LyricLine(
+    val timestampMs: Long,
+    val text: String,
+    val endMs: Long = 0L,
+    val words: List<LyricWord> = emptyList()
+)
 
 sealed class LyricsResult {
     data class Synced(val lines: List<LyricLine>, val provider: String = "LRCLIB") : LyricsResult()
@@ -20,7 +32,8 @@ sealed class LyricsResult {
 
 @Singleton
 class MetadataRepository @Inject constructor(
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val lyricsEngine: LyricsEngine
 ) {
 
     suspend fun getUpNext(videoId: String, limit: Int = 10): List<StreamItem> =
@@ -47,37 +60,13 @@ class MetadataRepository @Inject constructor(
         durationSeconds: Int = 0,
         videoId: String = "",
         provider: String = "auto"
-    ): LyricsResult =
-        withContext(Dispatchers.IO) {
-            if (!networkMonitor.isOnline()) return@withContext LyricsResult.NotFound
-            if (!Python.isStarted()) return@withContext LyricsResult.NotFound
-            val python = Python.getInstance()
-            val metadataModule = python.getModule("metadata_engine")
-
-            try {
-                val jsonResult = metadataModule.callAttr(
-                    "get_lyrics",
-                    title,
-                    artist,
-                    durationSeconds,
-                    videoId,
-                    provider
-                ).toString()
-                val json = org.json.JSONObject(jsonResult)
-
-                val syncedRaw = json.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
-                val plainRaw = json.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" }
-                val resolvedProvider = json.optString("provider", "Auto")
-
-                when {
-                    syncedRaw != null -> LyricsResult.Synced(parseLrc(syncedRaw), resolvedProvider)
-                    plainRaw != null -> LyricsResult.PlainOnly(plainRaw, resolvedProvider)
-                    else -> LyricsResult.NotFound
-                }
-            } catch (e: PyException) {
-                LyricsResult.NotFound
-            }
-        }
+    ): LyricsResult = lyricsEngine.fetchLyrics(
+        title = title,
+        artist = artist,
+        durationSeconds = durationSeconds,
+        videoId = videoId,
+        provider = provider
+    )
 
     private suspend fun callPython(functionName: String, vararg args: Any): List<StreamItem> =
         withContext(Dispatchers.IO) {
@@ -115,21 +104,5 @@ class MetadataRepository @Inject constructor(
             )
         }
         return items
-    }
-
-    private fun parseLrc(raw: String): List<LyricLine> {
-        val lrcLinePattern = Regex("""\[(\d{2}):(\d{2})\.(\d{2,3})]\s*(.*)""")
-        val lines = mutableListOf<LyricLine>()
-
-        raw.lines().forEach { line ->
-            val match = lrcLinePattern.find(line) ?: return@forEach
-            val (minutes, seconds, fraction, text) = match.destructured
-
-            val fractionMs = if (fraction.length == 2) fraction.toLong() * 10 else fraction.toLong()
-            val timestampMs = (minutes.toLong() * 60_000L) + (seconds.toLong() * 1000L) + fractionMs
-
-            lines.add(LyricLine(timestampMs, text.trim()))
-        }
-        return lines.sortedBy { it.timestampMs }
     }
 }

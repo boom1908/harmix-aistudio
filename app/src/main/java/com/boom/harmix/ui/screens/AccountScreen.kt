@@ -38,14 +38,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,21 +52,16 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.boom.harmix.auth.AccountSlot
 import com.boom.harmix.auth.GoogleAccountInfo
-import com.boom.harmix.ui.theme.Bone
+import com.boom.harmix.innertube.YtMusicSession
+import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.theme.Charcoal
-import com.boom.harmix.ui.theme.CoolGray
-import com.boom.harmix.ui.theme.DeepMidnight
 import com.boom.harmix.ui.theme.EmberRed
-import com.boom.harmix.ui.theme.GlassBorder
 import com.boom.harmix.ui.theme.GlassCardBrush
 import com.boom.harmix.ui.theme.GlassFill
 import com.boom.harmix.ui.theme.GlassSpecularBorder
 import com.boom.harmix.ui.theme.Ivory
-import com.boom.harmix.ui.theme.MistWhite
 import com.boom.harmix.ui.theme.PureBlack
 import com.boom.harmix.ui.theme.SoftGrey
-import com.boom.harmix.ui.theme.SunsetGold
-import com.boom.harmix.ui.theme.ZenCyan
 import com.boom.harmix.ui.viewmodel.AccountViewModel
 import com.boom.harmix.ui.viewmodel.SyncState
 
@@ -76,28 +69,22 @@ import com.boom.harmix.ui.viewmodel.SyncState
 fun AccountScreen(
     onOpenSettings: () -> Unit,
     onOpenListeningHistory: () -> Unit,
+    onOpenYtMusicLogin: () -> Unit = {},
     viewModel: AccountViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val mainAccount by viewModel.mainAccount.collectAsState()
     val ytAccount by viewModel.ytAccount.collectAsState()
+    val ytMusicSession by viewModel.ytMusicSession.collectAsState()
     val syncState by viewModel.syncState.collectAsState()
     val authError by viewModel.authError.collectAsState()
     val totalListeningSeconds by viewModel.totalListeningSeconds.collectAsState()
-    var showFingerprintDialog by remember { mutableStateOf(false) }
 
     val mainLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        // Handle result data even if resultCode is CANCELED so ApiException details can be extracted
         viewModel.onSignInResult(AccountSlot.MAIN, result.data)
-    }
-
-    val ytLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        viewModel.onSignInResult(AccountSlot.YT_SYNC, result.data)
     }
 
     val consentLauncher = rememberLauncherForActivityResult(
@@ -106,7 +93,6 @@ fun AccountScreen(
         viewModel.onConsentResult(result.resultCode == android.app.Activity.RESULT_OK)
     }
 
-    // Google asked for extra permission: show its screen instead of spinning forever.
     androidx.compose.runtime.LaunchedEffect(syncState) {
         val state = syncState
         if (state is SyncState.NeedsConsent) consentLauncher.launch(state.intent)
@@ -205,18 +191,19 @@ fun AccountScreen(
                 onOpenHistory = onOpenListeningHistory
             )
             YouTubeSyncCard(
-                account = ytAccount,
+                ytMusicSession = ytMusicSession,
+                legacyAccount = ytAccount,
                 syncState = syncState,
-                onConnect = { ytLauncher.launch(viewModel.signInIntent(AccountSlot.YT_SYNC)) },
-                onDisconnect = { viewModel.signOut(AccountSlot.YT_SYNC) },
+                onConnectYtMusic = onOpenYtMusicLogin,
+                onDisconnect = { viewModel.disconnectYtMusic() },
                 onResync = { viewModel.syncNow() }
             )
         }
 
         Text(
             text = if (mainAccount != null) {
-                "Your Harmix account and your YouTube Music account are kept separate. " +
-                    "Swap the YouTube one any time to pull in a different set of playlists."
+                "Connect YouTube Music directly to sync your Liked Music, created & saved playlists, " +
+                    "subscribed artists, and personalized mixes — separate from your Harmix account."
             } else {
                 "Sign in with Google to synchronize your playlists, liked songs, and personalized recommendations."
             },
@@ -277,7 +264,12 @@ private fun SectionCard(content: @Composable androidx.compose.foundation.layout.
 }
 
 @Composable
-private fun AccountHeader(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+private fun AccountHeader(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    avatarUrl: String? = null
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
@@ -287,7 +279,16 @@ private fun AccountHeader(title: String, subtitle: String, icon: androidx.compos
                 .border(BorderStroke(1.dp, GlassSpecularBorder), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = Ivory, modifier = Modifier.size(26.dp))
+            if (!avatarUrl.isNullOrBlank()) {
+                Artwork(
+                    url = avatarUrl,
+                    contentDescription = title,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(icon, contentDescription = null, tint = Ivory, modifier = Modifier.size(26.dp))
+            }
         }
         Spacer(modifier = Modifier.size(14.dp))
         Column {
@@ -336,28 +337,47 @@ private fun HarmixAccountCard(
 
 @Composable
 private fun YouTubeSyncCard(
-    account: GoogleAccountInfo?,
+    ytMusicSession: YtMusicSession?,
+    legacyAccount: GoogleAccountInfo?,
     syncState: SyncState,
-    onConnect: () -> Unit,
+    onConnectYtMusic: () -> Unit,
     onDisconnect: () -> Unit,
     onResync: () -> Unit
 ) {
+    val isConnected = (ytMusicSession?.isSignedIn == true) || legacyAccount != null
+    val title = ytMusicSession?.accountName?.takeIf { it.isNotBlank() } ?: "YouTube Music sync"
+    val subtitle = when {
+        ytMusicSession?.isSignedIn == true -> ytMusicSession.accountHandle
+            ?: "Connected directly to YouTube Music (Liked Music + Playlists)"
+        legacyAccount != null -> "${legacyAccount.email} (Legacy YouTube API — reconnect for YT Music)"
+        else -> "Connect YouTube Music to sync Liked Music, saved playlists & mixes"
+    }
+
     SectionCard {
         AccountHeader(
-            title = "YouTube Music sync",
-            subtitle = account?.email ?: "Connect any Google account to import playlists",
-            icon = Icons.Filled.LibraryMusic
+            title = title,
+            subtitle = subtitle,
+            icon = Icons.Filled.LibraryMusic,
+            avatarUrl = ytMusicSession?.accountAvatarUrl
         )
 
         when (syncState) {
             is SyncState.Syncing -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(color = Ivory, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.size(10.dp))
-                Text(text = "Syncing your playlists...", color = SoftGrey, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "Syncing your YouTube Music library...",
+                    color = SoftGrey,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
             is SyncState.Done -> Text(
-                text = "Imported ${syncState.playlists} playlists and ${syncState.songs} songs.",
+                text = buildString {
+                    append("Synced ${syncState.playlists} playlists and ${syncState.songs} tracks")
+                    if (syncState.likedSongs > 0) append(" (${syncState.likedSongs} liked)")
+                    append(".")
+                },
                 color = Ivory,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold
@@ -387,14 +407,14 @@ private fun YouTubeSyncCard(
             SyncState.Idle -> Unit
         }
 
-        if (account == null) {
+        if (!isConnected) {
             Button(
-                onClick = onConnect,
+                onClick = onConnectYtMusic,
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Ivory, contentColor = PureBlack),
-                modifier = Modifier.fillMaxWidth().height(50.dp)
+                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("connect_yt_music_button")
             ) {
-                Text(text = "Connect YouTube account", fontWeight = FontWeight.Black)
+                Text(text = "Connect YouTube Music", fontWeight = FontWeight.Black)
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -402,7 +422,7 @@ private fun YouTubeSyncCard(
                     onClick = onResync,
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Ivory, contentColor = PureBlack),
-                    modifier = Modifier.weight(1f).height(50.dp)
+                    modifier = Modifier.weight(1f).height(50.dp).testTag("sync_yt_music_button")
                 ) { Text(text = "Sync now", fontWeight = FontWeight.Bold) }
 
                 OutlinedButton(
@@ -410,16 +430,16 @@ private fun YouTubeSyncCard(
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(1.dp, GlassSpecularBorder),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Ivory),
-                    modifier = Modifier.weight(1f).height(50.dp)
+                    modifier = Modifier.weight(1f).height(50.dp).testTag("disconnect_yt_music_button")
                 ) { Text(text = "Disconnect") }
             }
             Button(
-                onClick = onConnect,
+                onClick = onConnectYtMusic,
                 shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, GlassSpecularBorder),
                 colors = ButtonDefaults.buttonColors(containerColor = GlassFill, contentColor = Ivory),
                 modifier = Modifier.fillMaxWidth().height(46.dp)
-            ) { Text(text = "Switch to another YouTube account", fontWeight = FontWeight.SemiBold) }
+            ) { Text(text = "Switch YouTube Music account", fontWeight = FontWeight.SemiBold) }
         }
     }
 }

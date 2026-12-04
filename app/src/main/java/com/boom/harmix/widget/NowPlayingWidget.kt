@@ -273,16 +273,21 @@ object NowPlayingWidgetState {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val currentArtworkUrl = prefs.getString(KEY_ARTWORK_URL, null)
 
-        val artworkPath = withContext(Dispatchers.IO) {
+        val (savedArtworkUrl, artworkPath) = withContext(Dispatchers.IO) {
             if (item == null) {
                 File(context.filesDir, ARTWORK_FILE).delete()
-                null
+                null to null
             } else if (artworkUrl != null && artworkUrl != currentArtworkUrl) {
                 val destination = File(context.filesDir, ARTWORK_FILE)
-                downloadArtwork(artworkUrl, destination)
-                destination.takeIf { it.exists() }?.absolutePath
+                val downloaded = downloadArtwork(artworkUrl, destination)
+                if (downloaded && destination.exists()) {
+                    artworkUrl to destination.absolutePath
+                } else {
+                    destination.delete()
+                    null to null
+                }
             } else {
-                prefs.getString(KEY_ARTWORK_PATH, null)
+                currentArtworkUrl to prefs.getString(KEY_ARTWORK_PATH, null)
             }
         }
 
@@ -293,7 +298,7 @@ object NowPlayingWidgetState {
             .putBoolean(KEY_IS_PLAYING, player.isPlaying)
             .putString(KEY_TITLE, item?.mediaMetadata?.title?.toString().orEmpty())
             .putString(KEY_ARTIST, item?.mediaMetadata?.artist?.toString().orEmpty())
-            .putString(KEY_ARTWORK_URL, artworkUrl)
+            .putString(KEY_ARTWORK_URL, savedArtworkUrl)
             .putString(KEY_ARTWORK_PATH, artworkPath)
             .putString(KEY_TRACK_URL, trackUrl)
             .putLong(KEY_POSITION_MS, player.currentPosition.coerceAtLeast(0L))
@@ -315,32 +320,43 @@ object NowPlayingWidgetState {
     }
 
     private suspend fun readLibraryState(context: Context, url: String): Pair<Boolean, Boolean>? =
-        withTimeoutOrNull(2_000L) {
-            val repository = widgetEntryPoint(context).libraryRepository()
-            val liked = repository.getLikedUrls().first().contains(url)
-            val inPlaylist = repository.getPlaylists().first().any { playlist ->
-                playlist.songs.any { song -> song.url == url }
+        runCatching {
+            withTimeoutOrNull(2_000L) {
+                val repository = widgetEntryPoint(context).libraryRepository()
+                val liked = repository.getLikedUrls().first().contains(url)
+                val inPlaylist = repository.getPlaylists().first().any { playlist ->
+                    playlist.songs.any { song -> song.url == url }
+                }
+                liked to inPlaylist
             }
-            liked to inPlaylist
-        }
+        }.onFailure { error ->
+            Log.w("HarmixWidget", "Failed to read library state for widget", error)
+        }.getOrNull()
 
-    private fun downloadArtwork(url: String, destination: File) {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 5_000
-            readTimeout = 5_000
-            doInput = true
-        }
-        try {
+    private fun downloadArtwork(url: String, destination: File): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                doInput = true
+            }
             connection.inputStream.use { input ->
-                BitmapFactory.decodeStream(input)?.let { bitmap ->
+                val bitmap = BitmapFactory.decodeStream(input) ?: return false
+                try {
                     destination.outputStream().use { output ->
                         bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output)
                     }
+                    true
+                } finally {
                     bitmap.recycle()
                 }
             }
+        } catch (e: Exception) {
+            Log.w("HarmixWidget", "Skipping widget artwork download (offline or unreachable): ${e.message}")
+            false
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 }

@@ -198,7 +198,14 @@ fun GoldPillButton(
             Icon(icon, contentDescription = null, tint = PureBlack, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text = text, color = PureBlack, fontWeight = FontWeight.Black)
+        Text(
+            text = text,
+            color = PureBlack,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -225,7 +232,14 @@ fun GhostPillButton(
             Icon(icon, contentDescription = null, tint = Ivory, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text = text, color = Ivory, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = text,
+            color = Ivory,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

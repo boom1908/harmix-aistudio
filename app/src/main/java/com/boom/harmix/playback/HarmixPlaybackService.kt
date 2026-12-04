@@ -122,8 +122,14 @@ class HarmixPlaybackService : MediaLibraryService() {
     private fun requestWidgetUpdate() {
         widgetUpdateJob?.cancel()
         widgetUpdateJob = serviceScope.launch {
-            NowPlayingWidgetState.persist(this@HarmixPlaybackService, player)
-            NowPlayingWidget.updateAll(this@HarmixPlaybackService)
+            try {
+                NowPlayingWidgetState.persist(this@HarmixPlaybackService, player)
+                NowPlayingWidget.updateAll(this@HarmixPlaybackService)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Widget update skipped due to error: ${e.message}")
+            }
         }
     }
 
@@ -144,7 +150,15 @@ class HarmixPlaybackService : MediaLibraryService() {
         if (nextIndex == androidx.media3.common.C.INDEX_UNSET) return
         val nextId = runCatching { player.getMediaItemAt(nextIndex).mediaId }.getOrNull() ?: return
         if (nextId.isBlank()) return
-        serviceScope.launch { ytDlpRepository.prefetch(nextId) }
+        serviceScope.launch {
+            try {
+                ytDlpRepository.prefetch(nextId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Prefetch skipped for $nextId: ${e.message}")
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
