@@ -249,8 +249,24 @@ class InnertubeRepository @Inject constructor(
      */
     suspend fun getLibraryPlaylists(): List<YtMusicPlaylistCard> {
         if (!isSignedIn) return emptyList()
+        refreshAccountProfileIfMissing()
         val root = client.browse("FEmusic_liked_playlists", useAuth = true)
         return InnertubeParser.parseLibraryPlaylists(root)
+    }
+
+    suspend fun refreshAccountProfileIfMissing() {
+        val current = sessionStore.current ?: return
+        if (!current.accountName.isNullOrBlank()) return
+        val profile = runCatching {
+            InnertubeParser.parseAccountMenu(client.accountMenu())
+        }.getOrNull() ?: return
+        sessionStore.save(
+            current.copy(
+                accountName = profile.name,
+                accountHandle = profile.handle,
+                accountAvatarUrl = profile.avatarUrl
+            )
+        )
     }
 
     /**

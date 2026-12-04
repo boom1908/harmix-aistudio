@@ -23,18 +23,23 @@ data class YtMusicSession(
         get() = cookie.isNotBlank() && extractSapisid(cookie) != null
 
     companion object {
-        fun extractSapisid(cookie: String): String? {
+        fun extractCookieValue(cookie: String, targetName: String): String? {
             for (part in cookie.split(';')) {
                 val idx = part.indexOf('=')
                 if (idx <= 0) continue
                 val key = part.substring(0, idx).trim()
-                if (key == "SAPISID" || key == "__Secure-3PAPISID") {
+                if (key == targetName) {
                     val value = part.substring(idx + 1).trim()
                     if (value.isNotBlank()) return value
                 }
             }
             return null
         }
+
+        fun extractSapisid(cookie: String): String? =
+            extractCookieValue(cookie, "SAPISID")
+                ?: extractCookieValue(cookie, "__Secure-3PAPISID")
+                ?: extractCookieValue(cookie, "__Secure-1PAPISID")
     }
 }
 

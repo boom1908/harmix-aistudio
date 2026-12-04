@@ -149,11 +149,46 @@ class InnertubeClient @Inject constructor(
     ): JsonObject = withContext(Dispatchers.IO) {
         networkMonitor.requireOnline()
         val session = if (useAuth) sessionStore.current?.takeIf { it.isSignedIn } else null
+        try {
+            executePostMusic(
+                endpoint = endpoint,
+                queryParams = queryParams,
+                session = session,
+                includeDelegatedPage = true,
+                buildBody = buildBody
+            )
+        } catch (e: InnerTubeHttpException) {
+            // If Google returns 500/400 when a delegated pageId was attached, retry cleanly without page scoping.
+            if (session != null && !session.pageId.isNullOrBlank() && (e.code == 500 || e.code == 400)) {
+                Log.w(TAG, "InnerTube $endpoint HTTP ${e.code} with pageId; retrying without delegation")
+                executePostMusic(
+                    endpoint = endpoint,
+                    queryParams = queryParams,
+                    session = session,
+                    includeDelegatedPage = false,
+                    buildBody = buildBody
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private suspend fun executePostMusic(
+        endpoint: String,
+        queryParams: String?,
+        session: YtMusicSession?,
+        includeDelegatedPage: Boolean,
+        buildBody: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit
+    ): JsonObject {
         val visitorData = session?.visitorData ?: cachedAnonVisitorData
         val clientVersion = session?.clientVersion ?: DEFAULT_WEB_REMIX_VERSION
         val locale = Locale.getDefault()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.ifBlank { "US" }
+        // Only send onBehalfOfUser / X-Goog-PageId when a real Brand Account DELEGATED_SESSION_ID exists.
+        // Passing a personal account's DATASYNC_ID in onBehalfOfUser causes YouTube InnerTube HTTP 500 backendError.
+        val delegatedPageId = if (includeDelegatedPage) session?.pageId?.takeIf { it.isNotBlank() } else null
 
         val payload = buildJsonObject {
             putJsonObject("context") {
@@ -166,9 +201,9 @@ class InnertubeClient @Inject constructor(
                         put("visitorData", visitorData)
                     }
                 }
-                if (session != null && !session.dataSyncId.isNullOrBlank()) {
+                if (delegatedPageId != null) {
                     putJsonObject("user") {
-                        put("onBehalfOfUser", session.dataSyncId)
+                        put("onBehalfOfUser", delegatedPageId)
                     }
                 }
             }
@@ -183,12 +218,13 @@ class InnertubeClient @Inject constructor(
         }
 
         val bodyText = payload.toString()
-        withRetry {
+        return withRetry {
             val reqBuilder = Request.Builder()
                 .url(url)
                 .post(bodyText.toRequestBody(JSON_MEDIA_TYPE))
                 .header("User-Agent", WEB_USER_AGENT)
                 .header("Origin", MUSIC_ORIGIN)
+                .header("X-Origin", MUSIC_ORIGIN)
                 .header("Referer", "$MUSIC_ORIGIN/")
                 .header("Accept-Language", acceptLanguageHeader())
                 .header("X-YouTube-Client-Name", "67")
@@ -199,22 +235,25 @@ class InnertubeClient @Inject constructor(
             }
             if (session != null) {
                 reqBuilder.header("Cookie", session.cookie)
-                YtMusicSession.extractSapisid(session.cookie)?.let { sapisid ->
-                    reqBuilder.header("Authorization", sapisidHash(sapisid))
+                buildAuthHeader(session.cookie)?.let { auth ->
+                    reqBuilder.header("Authorization", auth)
                 }
                 reqBuilder.header("X-Goog-AuthUser", session.authUser)
-                session.pageId?.takeIf { it.isNotBlank() }?.let { pageId ->
-                    reqBuilder.header("X-Goog-PageId", pageId)
+                reqBuilder.header("X-YouTube-Bootstrap-Logged-In", "true")
+                if (delegatedPageId != null) {
+                    reqBuilder.header("X-Goog-PageId", delegatedPageId)
                 }
             }
 
             http.newCall(reqBuilder.build()).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    throw IOException("InnerTube $endpoint HTTP ${response.code}: ${raw.take(200)}")
+                    throw InnerTubeHttpException(
+                        code = response.code,
+                        message = "InnerTube $endpoint HTTP ${response.code}: ${raw.take(200)}"
+                    )
                 }
                 val parsed = json.parseToJsonElement(raw).jsonObject
-                // Learn visitorData if Google issued one on an anonymous response.
                 if (session == null && cachedAnonVisitorData == null) {
                     val returnedVisitor = (parsed["responseContext"] as? JsonObject)
                         ?.get("visitorData")
@@ -235,6 +274,9 @@ class InnertubeClient @Inject constructor(
         repeat(attempts - 1) {
             try {
                 return block()
+            } catch (e: InnerTubeHttpException) {
+                // Don't waste retries on HTTP status responses
+                throw e
             } catch (e: SocketTimeoutException) {
                 throw e
             } catch (e: IOException) {
@@ -246,13 +288,33 @@ class InnertubeClient @Inject constructor(
         return block()
     }
 
+    private fun buildAuthHeader(cookie: String): String? {
+        val timestamp = System.currentTimeMillis() / 1000L
+        val parts = mutableListOf<String>()
+        val sapisid = YtMusicSession.extractCookieValue(cookie, "SAPISID")
+        val p1 = YtMusicSession.extractCookieValue(cookie, "__Secure-1PAPISID")
+        val p3 = YtMusicSession.extractCookieValue(cookie, "__Secure-3PAPISID")
+
+        val mainSapisid = sapisid ?: p3 ?: p1 ?: return null
+        parts.add("SAPISIDHASH ${timestamp}_${sha1Hex("$timestamp $mainSapisid $MUSIC_ORIGIN")}")
+        if (p1 != null) {
+            parts.add("SAPISID1PHASH ${timestamp}_${sha1Hex("$timestamp $p1 $MUSIC_ORIGIN")}")
+        }
+        if (p3 != null) {
+            parts.add("SAPISID3PHASH ${timestamp}_${sha1Hex("$timestamp $p3 $MUSIC_ORIGIN")}")
+        }
+        return parts.joinToString(" ")
+    }
+
     private fun sapisidHash(sapisid: String): String {
         val timestamp = System.currentTimeMillis() / 1000L
-        val digest = MessageDigest.getInstance("SHA-1")
-            .digest("$timestamp $sapisid $MUSIC_ORIGIN".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        return "SAPISIDHASH ${timestamp}_$digest"
+        return "SAPISIDHASH ${timestamp}_${sha1Hex("$timestamp $sapisid $MUSIC_ORIGIN")}"
     }
+
+    private fun sha1Hex(input: String): String =
+        MessageDigest.getInstance("SHA-1")
+            .digest(input.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun acceptLanguageHeader(): String {
         val locale = Locale.getDefault()
@@ -261,10 +323,12 @@ class InnertubeClient @Inject constructor(
         return if (country.isNotBlank()) "$lang-$country,$lang;q=0.9,en;q=0.8" else "$lang,en;q=0.8"
     }
 
+    private class InnerTubeHttpException(val code: Int, message: String) : IOException(message)
+
     companion object {
         private const val TAG = "HarmixInnerTube"
         const val MUSIC_ORIGIN = "https://music.youtube.com"
-        private const val DEFAULT_WEB_REMIX_VERSION = "1.20250401.01.00"
+        private const val DEFAULT_WEB_REMIX_VERSION = "1.20260301.01.00"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
