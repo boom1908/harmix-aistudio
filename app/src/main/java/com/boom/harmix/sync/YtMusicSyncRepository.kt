@@ -55,58 +55,16 @@ class YtMusicSyncRepository @Inject constructor(
     }
 
     private suspend fun syncViaInnertube(): SyncSummary {
-        var playlistCount = 0
-        var songCount = 0
-        var likedCount = 0
-
-        // 1. Sync YouTube Music Liked Music (VLLM)
-        val likedTracks = runCatching { innertubeRepository.getLikedMusic(maxTracks = 200) }
-            .onFailure { Log.w(TAG, "Failed fetching YT Music Liked Music", it) }
-            .getOrDefault(emptyList())
-
-        if (likedTracks.isNotEmpty()) {
-            val likedPlaylistId = libraryRepository.getOrCreateRemotePlaylist(
-                remoteId = "ytm_VLLM",
-                name = "Liked Music (YT Music)"
-            )
-            playlistCount++
-            for (track in likedTracks) {
-                if (libraryRepository.addSongToPlaylistIfAbsent(likedPlaylistId, track)) {
-                    songCount++
-                }
-                if (!libraryRepository.isSongSaved(track.url)) {
-                    libraryRepository.saveSong(track)
-                    likedCount++
-                }
-            }
-        }
-
-        // 2. Sync all created AND saved YouTube Music playlists (FEmusic_liked_playlists)
-        val remotePlaylists = innertubeRepository.getLibraryPlaylists()
-        for (card in remotePlaylists) {
-            val localId = libraryRepository.getOrCreateRemotePlaylist(
-                remoteId = "ytm_${card.playlistId}",
-                name = "${card.title} (YT Music)"
-            )
-            playlistCount++
-            val tracks = runCatching {
-                innertubeRepository.fetchPlaylistTracksPaged(
-                    browseId = card.browseId,
-                    maxTracks = 200,
-                    useAuth = true
-                )
-            }.onFailure {
-                Log.w(TAG, "Failed fetching tracks for YT Music playlist ${card.title}", it)
-            }.getOrDefault(emptyList())
-
-            for (track in tracks) {
-                if (libraryRepository.addSongToPlaylistIfAbsent(localId, track)) {
-                    songCount++
-                }
-            }
-        }
-
-        return SyncSummary(playlists = playlistCount, songs = songCount, likedSongs = likedCount)
+        // Fast live library cache refresh: fetches YT Music playlist cards + Liked Music
+        // in parallel and stores them in the local disk cache (~1-2s, never times out).
+        val snapshot = innertubeRepository.refreshLibraryCache(force = true)
+        val playlistCount = snapshot.playlists.size + if (snapshot.likedPreview.isNotEmpty()) 1 else 0
+        val likedCount = snapshot.likedTotalHint
+        return SyncSummary(
+            playlists = playlistCount,
+            songs = likedCount,
+            likedSongs = likedCount
+        )
     }
 
     private suspend fun syncViaLegacyYoutubeDataApi(): SyncSummary {

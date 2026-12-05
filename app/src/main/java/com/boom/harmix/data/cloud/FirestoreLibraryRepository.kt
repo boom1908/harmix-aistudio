@@ -151,6 +151,26 @@ class FirestoreLibraryRepository @Inject constructor() {
         }
     }
 
+    /**
+     * Merges a batch of songs into a playlist in ONE Firestore transaction (fast, no timeout).
+     * Returns the count of newly added tracks.
+     */
+    suspend fun mergeSongsIntoPlaylist(uid: String, playlistId: Long, items: List<StreamItem>): Int {
+        if (items.isEmpty()) return 0
+        val reference = playlistRef(uid, playlistId)
+        return firestore.runTransaction { transaction ->
+            val snapshot = transaction.get(reference)
+            if (!snapshot.exists()) return@runTransaction 0
+            val currentSongs = snapshot.toPlaylistUi()?.songs.orEmpty()
+            val existingUrls = currentSongs.mapTo(HashSet()) { it.url }
+            val toAdd = items.filter { existingUrls.add(it.url) }
+            if (toAdd.isEmpty()) return@runTransaction 0
+            val merged = currentSongs + toAdd
+            transaction.update(reference, "songs", merged.map { it.toSongData() })
+            toAdd.size
+        }.await()
+    }
+
     suspend fun removeSongFromPlaylist(uid: String, playlistId: Long, songUrl: String) {
         updatePlaylistSongs(uid, playlistId) { songs ->
             songs.filterNot { it.url == songUrl }

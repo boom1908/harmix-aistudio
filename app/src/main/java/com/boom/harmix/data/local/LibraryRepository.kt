@@ -200,6 +200,19 @@ class LibraryRepository @Inject constructor(
         )
     }
 
+    /** Batch-adds songs into a playlist with minimal DB/network round trips. */
+    suspend fun mergeSongsIntoPlaylist(playlistId: Long, items: List<StreamItem>): Int {
+        if (items.isEmpty()) return 0
+        authenticatedUid()?.let {
+            return firestoreLibraryRepository.mergeSongsIntoPlaylist(it, playlistId, items)
+        }
+        var added = 0
+        for (item in items) {
+            if (addSongToPlaylistIfAbsent(playlistId, item)) added++
+        }
+        return added
+    }
+
     suspend fun removeSongFromPlaylist(playlistId: Long, songUrl: String) {
         authenticatedUid()?.let {
             firestoreLibraryRepository.removeSongFromPlaylist(it, playlistId, songUrl)

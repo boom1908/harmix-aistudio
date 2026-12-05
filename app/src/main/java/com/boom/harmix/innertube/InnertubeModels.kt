@@ -48,6 +48,32 @@ data class YtMusicHomeData(
     val artists: List<ArtistSearchHit> = emptyList()
 )
 
+data class ExploreMoodCard(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val query: String,
+    val accentIndex: Int = 0
+)
+
+data class ExploreFeedData(
+    val moodCards: List<ExploreMoodCard> = emptyList(),
+    val featuredPlaylists: List<YtMusicPlaylistCard> = emptyList(),
+    val newReleases: List<StreamItem> = emptyList(),
+    val topTracks: List<StreamItem> = emptyList(),
+    val cachedAtMs: Long = 0L
+)
+
+data class RemotePlaylistPage(
+    val browseId: String,
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val tracks: List<StreamItem> = emptyList(),
+    val continuation: String? = null,
+    val fromCache: Boolean = false,
+    val cachedAtMs: Long = 0L
+)
+
 enum class InnertubeSearchFilter(val params: String?) {
     ALL(null),
     SONGS("EgWKAQIIAWoMEAMQBBAJEAoQBRAV"),

@@ -117,11 +117,34 @@ fun HarmixNavHost(
             SearchScreen(
                 isGuest = isGuest,
                 onItemClick = playTrack,
+                onPlayQueue = onPlayQueue,
                 onPlayNext = onPlayNext,
                 onAddToQueue = onAddToQueue,
                 onAddToPlaylistRequest = onAddToPlaylistRequest,
                 likedUrls = likedUrls,
-                onToggleLike = onToggleLike
+                onToggleLike = onToggleLike,
+                onOpenArtist = { artist ->
+                    val route = buildString {
+                        append("artist?name=${Uri.encode(artist.name)}")
+                        if (!artist.browseId.isNullOrBlank()) {
+                            append("&browseId=${Uri.encode(artist.browseId)}")
+                        }
+                        if (!artist.seedVideoId.isNullOrBlank()) {
+                            append("&seedVideoId=${Uri.encode(artist.seedVideoId)}")
+                        }
+                        if (!artist.avatarUrl.isNullOrBlank()) {
+                            append("&avatarUrl=${Uri.encode(artist.avatarUrl)}")
+                        }
+                    }
+                    navController.navigate(route)
+                },
+                onOpenRemotePlaylist = { browseId, title, thumb ->
+                    val route = buildString {
+                        append("ytplaylist?browseId=${Uri.encode(browseId)}&title=${Uri.encode(title)}")
+                        if (!thumb.isNullOrBlank()) append("&thumb=${Uri.encode(thumb)}")
+                    }
+                    navController.navigate(route)
+                }
             )
         }
         composable(HarmixDestination.Library.route) {
@@ -129,9 +152,44 @@ fun HarmixNavHost(
             else {
                 LibraryScreen(
                     onPlayQueue = onPlayQueue,
-                    onOpenPlaylist = { playlistId -> navController.navigate("playlist/$playlistId") }
+                    onOpenPlaylist = { playlistId -> navController.navigate("playlist/$playlistId") },
+                    onOpenRemotePlaylist = { browseId, title, thumb ->
+                        val route = buildString {
+                            append("ytplaylist?browseId=${Uri.encode(browseId)}&title=${Uri.encode(title)}")
+                            if (!thumb.isNullOrBlank()) append("&thumb=${Uri.encode(thumb)}")
+                        }
+                        navController.navigate(route)
+                    },
+                    onOpenYtMusicLogin = onOpenYtMusicLogin
                 )
             }
+        }
+        composable(
+            route = "ytplaylist?browseId={browseId}&title={title}&thumb={thumb}",
+            arguments = listOf(
+                navArgument("browseId") { type = NavType.StringType; defaultValue = "" },
+                navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                navArgument("thumb") { type = NavType.StringType; nullable = true; defaultValue = null }
+            )
+        ) { backStackEntry ->
+            val args = backStackEntry.arguments
+            val browseId = args?.getString("browseId").orEmpty()
+            val title = args?.getString("title").orEmpty()
+            val thumb = args?.getString("thumb")?.takeIf { it.isNotBlank() }
+
+            com.boom.harmix.ui.screens.RemotePlaylistScreen(
+                browseId = browseId,
+                initialTitle = title,
+                initialThumb = thumb,
+                isGuest = isGuest,
+                likedUrls = likedUrls,
+                onToggleLike = onToggleLike,
+                onBack = { navController.popBackStack() },
+                onPlayQueue = onPlayQueue,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onAddToPlaylistRequest = onAddToPlaylistRequest
+            )
         }
         composable(
             route = "playlist/{playlistId}",

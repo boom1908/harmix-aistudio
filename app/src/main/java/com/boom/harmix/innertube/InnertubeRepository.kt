@@ -20,13 +20,15 @@ import javax.inject.Singleton
 @Singleton
 class InnertubeRepository @Inject constructor(
     private val client: InnertubeClient,
-    private val sessionStore: YtMusicSessionStore
+    private val sessionStore: YtMusicSessionStore,
+    private val cacheStore: YtMusicCacheStore
 ) {
     private val artistIdCache = ConcurrentHashMap<String, String>()
     private val artistHeaderCache = ConcurrentHashMap<String, ArtistPageData>()
     private val artistFullCache = ConcurrentHashMap<String, ArtistPageData>()
 
     val sessionFlow = sessionStore.session
+    val cachedLibraryFlow = cacheStore.librarySnapshot
     val isSignedIn: Boolean get() = client.isSignedIn
 
     suspend fun verifyAndSaveSession(captured: YtMusicSession): YtMusicSession {
@@ -60,6 +62,7 @@ class InnertubeRepository @Inject constructor(
 
     fun signOut() {
         sessionStore.clear()
+        cacheStore.clearUserCache()
     }
 
     /**
@@ -308,20 +311,321 @@ class InnertubeRepository @Inject constructor(
         val homeData = homeDef.await()
         val mixedData = mixedDef.await()
 
-        val quickPicks = homeData?.quickPicks.orEmpty().take(16)
+        val quickPicks = homeData?.quickPicks.orEmpty().distinctBy { it.url }.take(20)
 
-        // Resolve the first personal mix (My Supermix / My Mix 1) into actual tracks for Daily Mix!
+        // Blend tracks from up to 2 personal mixes (Supermix / My Mix / Discover Mix) for variety
         val candidateMixes = (mixedData?.mixPlaylists.orEmpty() + homeData?.mixPlaylists.orEmpty())
             .distinctBy { it.playlistId }
-        val dailyMixTracks = candidateMixes.firstOrNull()?.let { mix ->
-            runCatching {
-                val watchTracks = InnertubeParser.parseWatchQueue(client.nextPlaylist(mix.playlistId, useAuth = true))
-                if (watchTracks.isNotEmpty()) watchTracks
-                else fetchPlaylistTracksPaged(mix.browseId, maxTracks = 25, useAuth = true)
-            }.getOrDefault(emptyList())
-        }.orEmpty().take(20)
+            .shuffled()
+            .take(2)
+
+        val mixTrackLists = candidateMixes.map { mix ->
+            async {
+                runCatching {
+                    val watchTracks = InnertubeParser.parseWatchQueue(client.nextPlaylist(mix.playlistId, useAuth = true))
+                    if (watchTracks.isNotEmpty()) watchTracks
+                    else fetchPlaylistTracksPaged(mix.browseId, maxTracks = 25, useAuth = true)
+                }.getOrDefault(emptyList())
+            }
+        }.awaitAll()
+
+        val dailyMixTracks = mixTrackLists.flatten()
+            .distinctBy { it.url }
+            .shuffled()
+            .take(24)
 
         dailyMixTracks to quickPicks
+    }
+
+    /**
+     * Live BitChord-style library refresh: fetches user's YT Music playlist cards
+     * (`FEmusic_liked_playlists`) and the first page of Liked Music (`VLLM`) in parallel,
+     * saving them straight to local disk cache in ~1-2 seconds (zero Firestore timeout risk).
+     */
+    suspend fun refreshLibraryCache(force: Boolean = false): CachedLibrarySnapshot = coroutineScope {
+        if (!isSignedIn) {
+            return@coroutineScope CachedLibrarySnapshot()
+        }
+        val existing = cacheStore.librarySnapshot.value
+        if (!force && existing != null && cacheStore.isFresh(existing.cachedAtMs, YtMusicCacheStore.LIBRARY_TTL_MS)) {
+            return@coroutineScope existing
+        }
+
+        val profileDef = async { runCatching { refreshAccountProfileIfMissing() } }
+        val playlistsDef = async {
+            val root = client.browse("FEmusic_liked_playlists", useAuth = true)
+            InnertubeParser.parseLibraryPlaylists(root)
+        }
+        val likedDef = async {
+            runCatching {
+                val root = client.browse("VLLM", useAuth = true)
+                val (headerTitle, headerThumb) = InnertubeParser.parsePlaylistHeader(root)
+                val firstPage = InnertubeParser.parsePlaylistTracks(root)
+                RemotePlaylistPage(
+                    browseId = "VLLM",
+                    title = headerTitle ?: "Liked Music",
+                    thumbnailUrl = headerThumb ?: firstPage.tracks.firstOrNull()?.thumbnailUrl,
+                    tracks = firstPage.tracks,
+                    continuation = firstPage.continuation,
+                    fromCache = false,
+                    cachedAtMs = System.currentTimeMillis()
+                )
+            }.getOrNull()
+        }
+
+        profileDef.await()
+        val playlists = playlistsDef.await()
+        val likedPage = likedDef.await()
+
+        if (likedPage != null && likedPage.tracks.isNotEmpty()) {
+            cacheStore.savePlaylist(likedPage)
+        }
+
+        val likedPreview = likedPage?.tracks.orEmpty()
+        cacheStore.saveLibrarySnapshot(
+            playlists = playlists,
+            likedPreview = likedPreview.take(40),
+            likedTotalHint = likedPreview.size
+        )
+        cacheStore.librarySnapshot.value ?: CachedLibrarySnapshot()
+    }
+
+    /** Instant 0ms disk/memory read for a remote YouTube Music or Explore playlist. */
+    suspend fun getCachedPlaylistPage(browseId: String): RemotePlaylistPage? =
+        cacheStore.readPlaylist(browseId)
+
+    /**
+     * Fetches a live YouTube Music or curated playlist's first page (plus continuation token)
+     * and persists it in [YtMusicCacheStore] for instant repeat opens.
+     */
+    suspend fun fetchRemotePlaylistPage(
+        browseId: String,
+        fallbackTitle: String = "",
+        fallbackThumb: String? = null
+    ): RemotePlaylistPage {
+        val normalizedId = if (browseId.startsWith("VL") || browseId.startsWith("FE") || browseId.startsWith("MP")) {
+            browseId
+        } else {
+            "VL$browseId"
+        }
+        val useAuth = isSignedIn
+        val root = client.browse(normalizedId, useAuth = useAuth)
+        val (headerTitle, headerThumb) = InnertubeParser.parsePlaylistHeader(root)
+        val parsed = InnertubeParser.parsePlaylistTracks(root)
+        val tracks = if (parsed.tracks.isNotEmpty()) {
+            parsed.tracks
+        } else {
+            // Some RD/mix playlists serve tracks via `nextPlaylist` instead of `browse`
+            runCatching {
+                InnertubeParser.parseWatchQueue(
+                    client.nextPlaylist(normalizedId.removePrefix("VL"), useAuth = useAuth)
+                )
+            }.getOrDefault(emptyList())
+        }
+
+        val page = RemotePlaylistPage(
+            browseId = normalizedId,
+            title = headerTitle ?: fallbackTitle.ifBlank { "Playlist" },
+            thumbnailUrl = headerThumb ?: fallbackThumb ?: tracks.firstOrNull()?.thumbnailUrl,
+            tracks = tracks,
+            continuation = parsed.continuation,
+            fromCache = false,
+            cachedAtMs = System.currentTimeMillis()
+        )
+        if (page.tracks.isNotEmpty()) {
+            cacheStore.savePlaylist(page)
+        }
+        return page
+    }
+
+    /** Loads the next continuation page for an open remote playlist and updates its cache. */
+    suspend fun loadMoreRemotePlaylist(current: RemotePlaylistPage): RemotePlaylistPage {
+        val token = current.continuation?.takeIf { it.isNotBlank() } ?: return current
+        val nextPage = InnertubeParser.parsePlaylistTracks(
+            client.browseContinuation(token, useAuth = isSignedIn)
+        )
+        val seen = current.tracks.mapTo(HashSet()) { it.url }
+        val appended = ArrayList<StreamItem>(current.tracks.size + nextPage.tracks.size).apply {
+            addAll(current.tracks)
+            for (track in nextPage.tracks) {
+                if (seen.add(track.url)) add(track)
+            }
+        }
+        val updated = current.copy(
+            tracks = appended,
+            continuation = nextPage.continuation,
+            fromCache = false,
+            cachedAtMs = System.currentTimeMillis()
+        )
+        cacheStore.savePlaylist(updated)
+        return updated
+    }
+
+    /** Pure Kotlin instant song search via InnerTube `WEB_REMIX`. */
+    suspend fun searchSongs(query: String, limit: Int = 25): List<StreamItem> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+        val songsOnly = runCatching {
+            InnertubeParser.parseSongSearch(
+                client.search(trimmed, InnertubeSearchFilter.SONGS, useAuth = isSignedIn)
+            )
+        }.getOrDefault(emptyList())
+
+        if (songsOnly.size >= 6) return songsOnly.take(limit)
+
+        val broad = runCatching {
+            InnertubeParser.parseSongSearch(
+                client.search(trimmed, InnertubeSearchFilter.ALL, useAuth = isSignedIn)
+            )
+        }.getOrDefault(emptyList())
+
+        return (songsOnly + broad).distinctBy { it.url }.take(limit)
+    }
+
+    /** Pure Kotlin artist search via InnerTube `WEB_REMIX`. */
+    suspend fun searchArtists(query: String, limit: Int = 8): List<ArtistSearchHit> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+        return runCatching {
+            InnertubeParser.parseArtistSearch(
+                client.search(trimmed, InnertubeSearchFilter.ARTISTS, useAuth = false)
+            )
+        }.getOrDefault(emptyList()).take(limit)
+    }
+
+    /** Pure Kotlin playlist search via InnerTube `WEB_REMIX`. */
+    suspend fun searchPlaylists(query: String, limit: Int = 12): List<YtMusicPlaylistCard> {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return emptyList()
+        return runCatching {
+            InnertubeParser.parsePlaylistSearch(
+                client.search(trimmed, InnertubeSearchFilter.PLAYLISTS, useAuth = false)
+            )
+        }.getOrDefault(emptyList()).take(limit)
+    }
+
+    /**
+     * BitChord-style continuous AutoPlay Radio queue powered by InnerTube `next` (`RDAMVM<id>`).
+     * Strictly excludes already-queued and recently-played tracks and enforces artist spacing
+     * so Up Next never loops over the same stale tracks.
+     */
+    suspend fun getRadioQueue(
+        videoId: String,
+        excludeUrls: Set<String> = emptySet(),
+        limit: Int = 16
+    ): List<StreamItem> {
+        if (videoId.isBlank()) return emptyList()
+        val seedUrl = "https://www.youtube.com/watch?v=$videoId"
+
+        val radioTracks = runCatching {
+            InnertubeParser.parseWatchQueue(
+                client.next(videoId, playlistId = "RDAMVM$videoId", useAuth = isSignedIn)
+            )
+        }.getOrDefault(emptyList()).ifEmpty {
+            runCatching {
+                InnertubeParser.parseWatchQueue(client.next(videoId, useAuth = isSignedIn))
+            }.getOrDefault(emptyList())
+        }
+
+        val candidates = radioTracks.filter { track ->
+            track.url != seedUrl && track.url !in excludeUrls
+        }
+
+        return diversifyByArtist(candidates).take(limit)
+    }
+
+    /**
+     * Pure Kotlin curated Trending feed (South Indian + Global chart hits) so Home
+     * renders rapidly without waiting for Python initialization.
+     */
+    suspend fun getTrendingCurated(limit: Int = 20): List<StreamItem> = coroutineScope {
+        val queries = listOf(
+            "Latest Tamil hit songs 2026",
+            "Latest Malayalam hit songs 2026",
+            "Latest Telugu hit songs 2026",
+            "Global Top 50 hits 2026"
+        )
+        val batches = queries.map { q ->
+            async { runCatching { searchSongs(q, limit = 10) }.getOrDefault(emptyList()) }
+        }.awaitAll()
+
+        interleaveLists(batches)
+            .distinctBy { it.url }
+            .filterNot { isExcludedDiscoveryText("${it.title} ${it.uploader}") }
+            .let { diversifyByArtist(it) }
+            .take(limit)
+    }
+
+    /** Instant 0ms disk/memory read for the Explore discovery hub inside Search. */
+    suspend fun getCachedExploreFeed(): ExploreFeedData? = cacheStore.readExplore()
+
+    /**
+     * Fetches the rich Explore discovery hub (Moods & Genres cards, Featured Mixes/Playlists,
+     * New Releases, and Top Picks) with local disk caching (stale-while-revalidate).
+     */
+    suspend fun getExploreFeed(forceRefresh: Boolean = false): ExploreFeedData = coroutineScope {
+        val cached = cacheStore.readExplore()
+        if (!forceRefresh && cached != null && cacheStore.isFresh(cached.cachedAtMs, YtMusicCacheStore.EXPLORE_TTL_MS)) {
+            return@coroutineScope cached
+        }
+
+        val playlistQueries = listOf(
+            "Top Tamil Hits playlist",
+            "Malayalam Chill Hits playlist",
+            "Telugu Trending Hits playlist",
+            "Kannada Top Hits playlist",
+            "Global Pop & Chill Mix playlist"
+        )
+        val newReleaseQueries = listOf(
+            "New Tamil songs 2026 official audio",
+            "New Malayalam songs 2026 official audio",
+            "New Telugu songs 2026 official audio",
+            "New English pop songs 2026 official audio"
+        )
+        val chartQueries = listOf(
+            "Anirudh A R Rahman Sushin Shyam hits",
+            "Trending South Indian hits 2026",
+            "Global Top Charts 2026"
+        )
+
+        val playlistsDef = playlistQueries.map { q ->
+            async { runCatching { searchPlaylists(q, limit = 4) }.getOrDefault(emptyList()) }
+        }
+        val releasesDef = newReleaseQueries.map { q ->
+            async { runCatching { searchSongs(q, limit = 6) }.getOrDefault(emptyList()) }
+        }
+        val chartsDef = chartQueries.map { q ->
+            async { runCatching { searchSongs(q, limit = 6) }.getOrDefault(emptyList()) }
+        }
+
+        val playlists = interleaveLists(playlistsDef.awaitAll())
+            .distinctBy { it.playlistId }
+            .filterNot { isExcludedDiscoveryText("${it.title} ${it.subtitle}") }
+            .take(14)
+
+        val releases = interleaveLists(releasesDef.awaitAll())
+            .distinctBy { it.url }
+            .filterNot { isExcludedDiscoveryText("${it.title} ${it.uploader}") }
+            .let { diversifyByArtist(it) }
+            .take(16)
+
+        val topTracks = interleaveLists(chartsDef.awaitAll())
+            .distinctBy { it.url }
+            .filterNot { isExcludedDiscoveryText("${it.title} ${it.uploader}") }
+            .let { diversifyByArtist(it) }
+            .take(16)
+
+        val feed = ExploreFeedData(
+            moodCards = DEFAULT_EXPLORE_MOODS,
+            featuredPlaylists = playlists,
+            newReleases = releases,
+            topTracks = topTracks,
+            cachedAtMs = System.currentTimeMillis()
+        )
+        if (playlists.isNotEmpty() || releases.isNotEmpty() || topTracks.isNotEmpty()) {
+            cacheStore.saveExplore(feed)
+        }
+        feed
     }
 
     /**
@@ -358,6 +662,39 @@ class InnertubeRepository @Inject constructor(
         }.getOrNull()
     }
 
+    private fun diversifyByArtist(items: List<StreamItem>): List<StreamItem> {
+        if (items.size <= 2) return items
+        val remaining = items.toMutableList()
+        val result = ArrayList<StreamItem>(items.size)
+        var lastArtist = ""
+        while (remaining.isNotEmpty()) {
+            val nextIdx = remaining.indexOfFirst { track ->
+                val artist = normalizeArtistName(splitPrimaryArtist(track.uploader))
+                artist.isBlank() || artist != lastArtist
+            }.let { if (it >= 0) it else 0 }
+            val picked = remaining.removeAt(nextIdx)
+            result.add(picked)
+            lastArtist = normalizeArtistName(splitPrimaryArtist(picked.uploader))
+        }
+        return result
+    }
+
+    private fun <T> interleaveLists(lists: List<List<T>>): List<T> {
+        val maxLen = lists.maxOfOrNull { it.size } ?: 0
+        val out = ArrayList<T>()
+        for (i in 0 until maxLen) {
+            for (list in lists) {
+                if (i < list.size) out.add(list[i])
+            }
+        }
+        return out
+    }
+
+    private fun isExcludedDiscoveryText(text: String): Boolean {
+        val lower = text.lowercase()
+        return DISCOVERY_FILTER_TOKENS.any { lower.contains(it) }
+    }
+
     private fun splitPrimaryArtist(raw: String): String {
         val cleaned = raw.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "").trim()
         // Take the lead artist if multiple artists are joined by comma / & / feat.
@@ -370,5 +707,31 @@ class InnertubeRepository @Inject constructor(
 
     companion object {
         private const val TAG = "HarmixInnerTubeRepo"
+
+        private val DISCOVERY_FILTER_TOKENS = listOf(
+            "bollywood",
+            "punjabi",
+            "haryanvi",
+            "bhojpuri",
+            "hindi hits",
+            "hindi songs",
+            "hindi top",
+            "hindi romantic",
+            "desi hip hop",
+            "t-series hindi"
+        )
+
+        val DEFAULT_EXPLORE_MOODS = listOf(
+            ExploreMoodCard("tamil", "Tamil Hits", "Kollywood & Indie", "Latest Tamil hit songs", 0),
+            ExploreMoodCard("malayalam", "Malayalam Vibes", "Mollywood & Chill", "Latest Malayalam hit songs", 1),
+            ExploreMoodCard("telugu", "Telugu Top", "Tollywood & Melodies", "Latest Telugu hit songs", 2),
+            ExploreMoodCard("kannada", "Kannada Hits", "Sandalwood & Fresh", "Latest Kannada hit songs", 3),
+            ExploreMoodCard("global", "Global Charts", "Pop, R&B & Electronic", "Global Top 50 hits", 4),
+            ExploreMoodCard("chill", "Chill & Unwind", "Acoustic & Lo-Fi", "Chill acoustic indie melodies", 5),
+            ExploreMoodCard("latenight", "Late Night", "Atmospheric & Slow", "Late night chill drive songs", 6),
+            ExploreMoodCard("workout", "Workout Energy", "High Tempo & Bass", "High energy workout hits", 7),
+            ExploreMoodCard("focus", "Focus Flow", "Instrumental & Beats", "Deep focus instrumental chill", 8),
+            ExploreMoodCard("feelgood", "Feel Good", "Upbeat & Sunny", "Feel good upbeat pop songs", 9)
+        )
     }
 }

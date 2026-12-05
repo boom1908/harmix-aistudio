@@ -167,6 +167,96 @@ object InnertubeParser {
     }
 
     /**
+     * Parses song search results from `search(query, SONGS/ALL)` with music-first ranking
+     * that pushes official audio above slowed/reverb/cover/karaoke uploads.
+     */
+    fun parseSongSearch(root: JsonObject): List<StreamItem> {
+        val raw = mutableListOf<StreamItem>()
+        val seen = HashSet<String>()
+        for (renderer in findAllObjects(root, "musicResponsiveListItemRenderer")) {
+            val item = parseResponsiveTrack(renderer) ?: continue
+            if (seen.add(item.url)) {
+                raw.add(item)
+            }
+        }
+        return raw.sortedByDescending { scoreSearchTrack(it) }
+    }
+
+    private fun scoreSearchTrack(item: StreamItem): Int {
+        val title = item.title.lowercase()
+        var score = 0
+        if (item.uploader.isNotBlank()) score += 10
+        if ((item.durationSeconds ?: 0) in 90..540) score += 8
+        if (title.contains("slowed") || title.contains("reverb") || title.contains("8d audio")) score -= 25
+        if (title.contains("karaoke") || title.contains("instrumental") || title.contains("cover")) score -= 20
+        if (title.contains("status") || title.contains("ringtone") || title.contains("#shorts")) score -= 35
+        return score
+    }
+
+    /**
+     * Parses playlist search results from `search(query, PLAYLISTS)`.
+     */
+    fun parsePlaylistSearch(root: JsonObject): List<YtMusicPlaylistCard> {
+        val cards = mutableListOf<YtMusicPlaylistCard>()
+        val seen = HashSet<String>()
+
+        for (item in findAllObjects(root, "musicResponsiveListItemRenderer")) {
+            val browseId = item["navigationEndpoint"]?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                ?: continue
+            if (!browseId.startsWith("VL") && !browseId.startsWith("PL") && !browseId.startsWith("RD")) {
+                continue
+            }
+            val playlistId = browseId.removePrefix("VL")
+            if (playlistId == "LM" || playlistId == "SE" || !seen.add(playlistId)) continue
+
+            val flexCols = item["flexColumns"]?.jsonArray ?: continue
+            val title = flexCols.getOrNull(0)?.jsonObject
+                ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                ?.get("text")?.let(::extractRunsText)?.trim().orEmpty()
+            if (title.isBlank()) continue
+
+            val subtitle = flexCols.getOrNull(1)?.jsonObject
+                ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+                ?.get("text")?.let(::extractRunsText)?.trim().orEmpty()
+            val thumb = upgradeThumbnailUrl(extractBestThumbnail(item["thumbnail"]), 512)
+
+            cards.add(
+                YtMusicPlaylistCard(
+                    browseId = if (browseId.startsWith("VL")) browseId else "VL$browseId",
+                    playlistId = playlistId,
+                    title = title,
+                    subtitle = subtitle,
+                    thumbnailUrl = thumb
+                )
+            )
+        }
+
+        for (card in parseLibraryPlaylists(root)) {
+            if (seen.add(card.playlistId)) cards.add(card)
+        }
+        return cards
+    }
+
+    /**
+     * Extracts playlist title and artwork from a playlist browse response header.
+     */
+    fun parsePlaylistHeader(root: JsonObject): Pair<String?, String?> {
+        val header = findFirstObject(root, "musicResponsiveHeaderRenderer")
+            ?: findFirstObject(root, "musicDetailHeaderRenderer")
+            ?: findFirstObject(root, "musicEditablePlaylistDetailHeaderRenderer")
+                ?.get("header")?.jsonObject
+                ?.let { h ->
+                    h["musicResponsiveHeaderRenderer"]?.jsonObject
+                        ?: h["musicDetailHeaderRenderer"]?.jsonObject
+                }
+        val title = header?.get("title")?.let(::extractRunsText)?.trim()?.takeIf { it.isNotBlank() }
+        val thumb = upgradeThumbnailUrl(extractBestThumbnail(header?.get("thumbnail")), 544)
+        return title to thumb
+    }
+
+    /**
      * Parses a playlist, Liked Music (`VLLM`), or artist Top Songs browse/continuation page.
      */
     fun parsePlaylistTracks(root: JsonObject, fallbackArtist: String = ""): PagedTracks {

@@ -374,9 +374,9 @@ private fun YouTubeSyncCard(
 
             is SyncState.Done -> Text(
                 text = buildString {
-                    append("Synced ${syncState.playlists} playlists and ${syncState.songs} tracks")
-                    if (syncState.likedSongs > 0) append(" (${syncState.likedSongs} liked)")
-                    append(".")
+                    append("Synced ${syncState.playlists} playlists")
+                    if (syncState.likedSongs > 0) append(" & Liked Music")
+                    append(" to Library (cached locally).")
                 },
                 color = Ivory,
                 style = MaterialTheme.typography.bodySmall,

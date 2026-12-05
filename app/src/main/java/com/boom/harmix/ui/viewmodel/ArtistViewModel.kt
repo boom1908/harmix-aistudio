@@ -98,9 +98,7 @@ class ArtistViewModel @Inject constructor(
             _isSaving.value = true
             try {
                 val playlistId = libraryRepository.createPlaylist(playlistName)
-                songs.forEach { song ->
-                    libraryRepository.addSongToPlaylistIfAbsent(playlistId, song)
-                }
+                libraryRepository.mergeSongsIntoPlaylist(playlistId, songs)
                 onSaved()
             } finally {
                 _isSaving.value = false

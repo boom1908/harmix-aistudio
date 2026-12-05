@@ -2,7 +2,6 @@ package com.boom.harmix.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.boom.harmix.HarmixApplication
 import com.boom.harmix.auth.UserSession
 import com.boom.harmix.auth.UserSessionRepository
 import com.boom.harmix.data.cloud.ListeningHistoryRepository
@@ -14,8 +13,8 @@ import com.boom.harmix.innertube.normalizeArtistName
 import com.boom.harmix.metadata.MetadataRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -73,29 +72,25 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = HomeUiState.Loading
             try {
-                // Wait for background Python engine initialization (up to 12s on cold install)
-                var elapsedMs = 0L
-                while (!HarmixApplication.isReady && HarmixApplication.startupError == null && elapsedMs < 12_000L) {
-                    delay(250)
-                    elapsedMs += 250
-                }
+                // Pure Kotlin InnerTube loads immediately with zero Python startup wait!
+                val trending = runCatching { innertubeRepository.getTrendingCurated(limit = 20) }
+                    .getOrDefault(emptyList())
+                    .ifEmpty {
+                        runCatching { metadataRepository.getTrending() }.getOrDefault(emptyList())
+                    }
 
-                if (HarmixApplication.startupError != null) {
-                    _uiState.value = HomeUiState.Error("Audio engine alert: ${HarmixApplication.startupError}")
-                    return@launch
-                }
-
-                val trending = metadataRepository.getTrending()
                 if (authenticated != null) {
                     val uid = authenticated.uid
                     val liked = libraryRepository.getLikedSongs().first()
                     val history = listeningHistoryRepository.getRecentHistory(uid).first()
                     val userPlaylists = libraryRepository.getPlaylists().first()
 
-                    // Group user's listened & liked tracks by normalized primary artist name,
-                    // keeping a real seed videoId from the user's own tracks so InnerTube can
-                    // resolve the EXACT artist channel browseId (no ARJN vs Arjan Dhillon collisions!).
-                    val allUserSongs = liked + history.map { it.song }
+                    // Combine Harmix liked + recent history + cached YT Music liked preview
+                    val ytmLikedCached = innertubeRepository.cachedLibraryFlow.value
+                        ?.likedPreview.orEmpty().map { it.toStreamItem() }
+                    val allUserSongs = (history.map { it.song } + liked + ytmLikedCached)
+                        .distinctBy { it.url }
+
                     data class ArtistSeedBucket(
                         val displayName: String,
                         val count: Int,
@@ -121,11 +116,16 @@ class HomeViewModel @Inject constructor(
                         }
                         .sortedByDescending { it.count }
 
-                    val artistNames = buckets.map { it.displayName }
-                    val dateSeed = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+                    // Pick 2 distinct rotating seed tracks from the user's taste for fresh radio blends
+                    val seedVideoIds = allUserSongs
+                        .take(30)
+                        .shuffled()
+                        .mapNotNull { extractVideoIdFromUrl(it.url) }
+                        .distinct()
+                        .take(2)
 
                     val (resolvedDailyMix, resolvedForYou, resolvedTopArtists) = coroutineScope {
-                        // 1. If connected to YouTube Music, fetch real YT Music mixes & subscribed artists in parallel
+                        // 1. Authenticated YouTube Music Home + Supermix + Subscribed artists
                         val ytmMixesDef = async {
                             if (innertubeRepository.isSignedIn) {
                                 runCatching { innertubeRepository.getPersonalizedHomeMixes() }
@@ -142,7 +142,7 @@ class HomeViewModel @Inject constructor(
                                 emptyList()
                             }
                         }
-                        // 2. Resolve real YouTube Music artist channel browseId + real circular portrait avatar!
+                        // 2. Real artist portraits & exact UC... channel browseIds
                         val localResolvedArtistsDef = async {
                             val topSeeds = buckets.take(8).map {
                                 Triple(it.displayName, it.seedVideoId, it.fallbackThumb)
@@ -153,27 +153,21 @@ class HomeViewModel @Inject constructor(
                                 emptyList()
                             }
                         }
-                        // 3. Fallback local Daily Mix & Quick Picks
-                        val localDailyMixDef = async {
-                            runCatching { metadataRepository.getDailyMix(artistNames, dateSeed, limit = 20) }
-                                .getOrDefault(emptyList())
-                        }
-                        val localForYouDef = async {
-                            if (artistNames.isNotEmpty()) {
-                                runCatching { metadataRepository.getForYou(artistNames.take(5), limit = 16) }
-                                    .getOrDefault(emptyList())
-                            } else {
-                                emptyList()
+                        // 3. BitChord-style rotating InnerTube radio blends seeded from user's own tracks
+                        val radioBlendsDef = seedVideoIds.map { vid ->
+                            async {
+                                runCatching {
+                                    innertubeRepository.getRadioQueue(videoId = vid, limit = 14)
+                                }.getOrDefault(emptyList())
                             }
                         }
 
                         val (ytmDailyMix, ytmQuickPicks) = ytmMixesDef.await()
                         val ytmSubArtists = ytmSubscribedArtistsDef.await()
                         val localResolvedArtists = localResolvedArtistsDef.await()
-                        val localDailyMix = localDailyMixDef.await()
-                        val localForYou = localForYouDef.await()
+                        val radioBlends = radioBlendsDef.awaitAll().flatten().distinctBy { it.url }
 
-                        // Combine local resolved artists (with real browseId + real portrait!) + YT Music subscribed artists
+                        // Merge artists: exact channel IDs + portraits
                         val bucketMap = buckets.associateBy { normalizeArtistName(it.displayName) }
                         val mergedArtists = buildList {
                             val seenKeys = HashSet<String>()
@@ -204,9 +198,17 @@ class HomeViewModel @Inject constructor(
                             }
                         }.take(12)
 
-                        val finalDailyMix = ytmDailyMix.ifEmpty { localDailyMix }
-                        val finalQuickPicks = ytmQuickPicks.ifEmpty { localForYou }
-                        Triple(finalDailyMix, finalQuickPicks, mergedArtists)
+                        // Blend YT Music personal mixes + rotating radio recommendations so Home stays fresh!
+                        val blendedDailyMix = (ytmDailyMix + radioBlends)
+                            .distinctBy { it.url }
+                            .take(20)
+
+                        val dailyMixUrls = blendedDailyMix.mapTo(HashSet()) { it.url }
+                        val blendedQuickPicks = (ytmQuickPicks + radioBlends.filterNot { it.url in dailyMixUrls })
+                            .distinctBy { it.url }
+                            .take(18)
+
+                        Triple(blendedDailyMix, blendedQuickPicks, mergedArtists)
                     }
 
                     val sidePlaylists = mutableListOf<com.boom.harmix.data.local.PlaylistUi>()
@@ -230,7 +232,7 @@ class HomeViewModel @Inject constructor(
                     )
                 } else {
                     _uiState.value = if (trending.isEmpty()) {
-                        HomeUiState.Error("YouTube Music returned no trending tracks")
+                        HomeUiState.Error("Couldn't load music right now. Pull to retry.")
                     } else {
                         HomeUiState.Success(trending)
                     }
@@ -246,9 +248,7 @@ class HomeViewModel @Inject constructor(
     fun savePlaylist(name: String, songs: List<StreamItem>, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
             val playlistId = libraryRepository.createPlaylist(name)
-            songs.forEach { song ->
-                libraryRepository.addSongToPlaylistIfAbsent(playlistId, song)
-            }
+            libraryRepository.mergeSongsIntoPlaylist(playlistId, songs)
             onSaved(playlistId)
         }
     }

@@ -522,7 +522,7 @@ private fun HarmixBottomBar(
     val activeTabRoute = when {
         currentRoute == null -> null
         currentRoute.startsWith("artist") -> HarmixDestination.Home.route
-        currentRoute.startsWith("playlist") -> HarmixDestination.Library.route
+        currentRoute.startsWith("playlist") || currentRoute.startsWith("ytplaylist") -> HarmixDestination.Library.route
         currentRoute == "listening-history" ||
             currentRoute == "settings" ||
             currentRoute == "ytmusic-login" -> HarmixDestination.Account.route

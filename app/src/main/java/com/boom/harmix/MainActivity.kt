@@ -79,6 +79,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var listeningHistoryRepository: ListeningHistoryRepository
 
+    @Inject
+    lateinit var innertubeRepository: com.boom.harmix.innertube.InnertubeRepository
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
 
@@ -127,6 +130,8 @@ class MainActivity : ComponentActivity() {
     private var autoRadioItemsAdded = 0
     private var personalizedQueueLoaded = false
     private var personalizedQueueFailures = 0
+    private val sessionPlayedOrQueuedUrls = LinkedHashSet<String>()
+    private val usedRadioSeedVideoIds = LinkedHashSet<String>()
 
     private var crashDialogContent by mutableStateOf<String?>(null)
 
@@ -543,64 +548,85 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             var addedCount = 0
             try {
-                val wantsPersonalized = authenticated != null &&
-                    autoRadioItemsAdded >= AUTO_RADIO_TRACK_LIMIT &&
-                    personalizedQueueFailures < PERSONALIZED_QUEUE_MAX_ATTEMPTS
-                if (wantsPersonalized && authenticated != null) {
+                // Collect every track currently in the queue + everything already heard this session
+                val existingUrls = HashSet<String>()
+                for (i in 0 until controller.mediaItemCount) {
+                    val url = controller.getMediaItemAt(i).mediaId
+                    if (url.isNotBlank()) {
+                        existingUrls.add(url)
+                        rememberSessionUrl(url)
+                    }
+                }
+                val excludeUrls = existingUrls + sessionPlayedOrQueuedUrls
+
+                // 1. Primary path (BitChord-style): seed InnerTube radio from the LAST track in the
+                // queue so Up Next smoothly evolves along the current listening vibe instead of
+                // repeating the same static artist list!
+                val tailUrl = if (controller.mediaItemCount > 0) {
+                    controller.getMediaItemAt(controller.mediaItemCount - 1).mediaId
+                } else {
+                    currentTrackUrl.orEmpty()
+                }
+                val tailVideoId = extractVideoId(tailUrl) ?: extractVideoId(currentTrackUrl.orEmpty())
+
+                if (tailVideoId != null) {
                     addedCount = runCatching {
                         withTimeout(QUEUE_FETCH_TIMEOUT_MS) {
-                            val artists = personalizedArtistSeeds(authenticated.uid)
-                            if (artists.isEmpty()) {
-                                Log.w("Harmix", "Personalized queue: no artist seeds available")
-                                0
-                            } else {
-                                val related = metadataRepository.getForYou(artists, limit = 10)
-                                Log.d("Harmix", "Personalized queue fetched ${related.size} tracks")
-                                appendToQueue(controller, related)
-                            }
+                            val radio = innertubeRepository.getRadioQueue(
+                                videoId = tailVideoId,
+                                excludeUrls = excludeUrls,
+                                limit = 12
+                            )
+                            Log.d("Harmix", "InnerTube Radio ($tailVideoId) fetched ${radio.size} fresh tracks")
+                            appendToQueue(controller, radio)
                         }
                     }.getOrElse { error ->
-                        Log.e("Harmix", "Personalized queue fetch failed, falling back to radio", error)
+                        Log.w("Harmix", "InnerTube Radio failed for $tailVideoId: ${error.message}")
                         0
                     }
-                    if (addedCount > 0) {
-                        // Successful personalized batch: allow another one next time the
-                        // queue runs low instead of locking the feature off forever.
-                        personalizedQueueLoaded = true
-                        personalizedQueueFailures = 0
-                    } else {
-                        personalizedQueueFailures += 1
-                        Log.w(
-                            "Harmix",
-                            "Personalized queue added nothing (attempt $personalizedQueueFailures); using radio fallback"
-                        )
-                    }
                 }
 
-                if (addedCount == 0) {
-                    // Fallback / default path: keep the radio going so there is ALWAYS a next track.
-                    val videoId = extractVideoId(currentTrackUrl.orEmpty())
-                    if (videoId == null) {
-                        Log.w("Harmix", "Cannot extend queue: no video id for $currentTrackUrl")
-                    } else {
+                // 2. If the tail seed ran dry (all returned tracks already played), pick a fresh
+                // rotating track seed from the user's liked songs / recent history / YT Music cache
+                // and chain an InnerTube radio station from it!
+                if (addedCount == 0 && authenticated != null) {
+                    val freshSeed = pickFreshTasteSeedVideoId(authenticated.uid)
+                    if (freshSeed != null) {
+                        usedRadioSeedVideoIds.add(freshSeed)
                         addedCount = runCatching {
                             withTimeout(QUEUE_FETCH_TIMEOUT_MS) {
-                                val related = metadataRepository.getUpNext(videoId, limit = 10)
-                                Log.d("Harmix", "Radio queue fetched ${related.size} tracks")
-                                appendToQueue(controller, related)
+                                val radio = innertubeRepository.getRadioQueue(
+                                    videoId = freshSeed,
+                                    excludeUrls = excludeUrls,
+                                    limit = 12
+                                )
+                                Log.d("Harmix", "Taste-seeded Radio ($freshSeed) fetched ${radio.size} fresh tracks")
+                                appendToQueue(controller, radio)
                             }
-                        }.getOrElse { error ->
-                            Log.e("Harmix", "Radio queue fetch failed", error)
-                            0
-                        }
-                        if (authenticated != null) {
-                            autoRadioItemsAdded += addedCount
-                        }
+                        }.getOrDefault(0)
                     }
                 }
 
-                if (addedCount == 0) {
-                    Log.w("Harmix", "Queue extension produced no new tracks; next may be unavailable")
+                // 3. Last-resort fallback: retry radio with relaxed history exclusion or Python UpNext
+                if (addedCount == 0 && tailVideoId != null) {
+                    addedCount = runCatching {
+                        withTimeout(QUEUE_FETCH_TIMEOUT_MS) {
+                            val relaxed = innertubeRepository.getRadioQueue(
+                                videoId = tailVideoId,
+                                excludeUrls = existingUrls,
+                                limit = 10
+                            ).ifEmpty {
+                                metadataRepository.getUpNext(tailVideoId, limit = 10)
+                            }
+                            appendToQueue(controller, relaxed)
+                        }
+                    }.getOrDefault(0)
+                }
+
+                if (addedCount > 0 && authenticated != null) {
+                    autoRadioItemsAdded += addedCount
+                } else if (addedCount == 0) {
+                    Log.w("Harmix", "Queue extension produced no new tracks")
                 }
                 refreshQueueState()
             } catch (e: Exception) {
@@ -609,6 +635,36 @@ class MainActivity : ComponentActivity() {
                 isExtendingQueue = false
             }
         }
+    }
+
+    private fun rememberSessionUrl(url: String) {
+        if (url.isBlank()) return
+        sessionPlayedOrQueuedUrls.add(url)
+        if (sessionPlayedOrQueuedUrls.size > 250) {
+            val iterator = sessionPlayedOrQueuedUrls.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+    }
+
+    private suspend fun pickFreshTasteSeedVideoId(uid: String): String? {
+        val liked = runCatching { libraryRepository.getLikedSongs().first() }.getOrDefault(emptyList())
+        val history = runCatching { listeningHistoryRepository.getRecentHistory(uid).first().map { it.song } }
+            .getOrDefault(emptyList())
+        val ytmLiked = innertubeRepository.cachedLibraryFlow.value
+            ?.likedPreview.orEmpty().map { it.toStreamItem() }
+
+        val candidateIds = (history + liked + ytmLiked)
+            .mapNotNull { extractVideoId(it.url) }
+            .distinct()
+            .shuffled()
+
+        val unused = candidateIds.firstOrNull { it !in usedRadioSeedVideoIds }
+        if (unused != null) return unused
+        usedRadioSeedVideoIds.clear()
+        return candidateIds.firstOrNull()
     }
 
     /** Appends items that are not already queued and returns how many were added. */
@@ -621,24 +677,11 @@ class MainActivity : ComponentActivity() {
         items.forEach { item ->
             if (existingUrls.add(item.url)) {
                 controller.addMediaItem(item.toMediaItem())
+                rememberSessionUrl(item.url)
                 added += 1
             }
         }
         return added
-    }
-
-    private suspend fun personalizedArtistSeeds(uid: String): List<String> {
-        val likedArtists = libraryRepository.getLikedSongs().first().map { it.uploader }
-        val historyArtists = listeningHistoryRepository.getRecentHistory(uid).first()
-            .map { it.song.uploader }
-        return (likedArtists + historyArtists)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .groupBy { it.lowercase() }
-            .entries
-            .sortedByDescending { it.value.size }
-            .take(5)
-            .map { it.value.first() }
     }
 
     private fun toggleLikeForCurrentTrack() {
