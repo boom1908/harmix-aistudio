@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,14 +41,19 @@ import com.boom.harmix.auth.UserSessionRepository
 import com.boom.harmix.data.cloud.ListeningHistoryRepository
 import com.boom.harmix.data.local.LibraryRepository
 import com.boom.harmix.data.local.PlaylistUi
+import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.innertube.YtMusicPlaylistCard
 import com.boom.harmix.metadata.LyricsResult
 import com.boom.harmix.metadata.MetadataRepository
 import com.boom.harmix.playback.HarmixPlaybackService
 import com.boom.harmix.playback.LastPlayedStore
 import com.boom.harmix.playback.QueueItemUi
+import com.boom.harmix.sync.YtMusicSyncRepository
+import com.boom.harmix.ui.components.AppUpdateDialog
 import com.boom.harmix.ui.screens.MainScreen
 import com.boom.harmix.ui.theme.HarmixTheme
+import com.boom.harmix.updater.AppUpdateManager
 import com.boom.harmix.widget.NowPlayingWidget
 import com.boom.harmix.widget.NowPlayingWidgetState
 import com.google.common.util.concurrent.ListenableFuture
@@ -55,6 +61,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -82,6 +89,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var innertubeRepository: com.boom.harmix.innertube.InnertubeRepository
 
+    @Inject
+    lateinit var ytMusicSyncRepository: YtMusicSyncRepository
+
+    @Inject
+    lateinit var appUpdateManager: AppUpdateManager
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
 
@@ -100,6 +113,8 @@ class MainActivity : ComponentActivity() {
     private var canSkipNext by mutableStateOf(false)
     private var canSkipPrevious by mutableStateOf(false)
     private var playlists by mutableStateOf<List<PlaylistUi>>(emptyList())
+    private var ytMusicPlaylists by mutableStateOf<List<YtMusicPlaylistCard>>(emptyList())
+    private var isYtMusicConnected by mutableStateOf(false)
     private var isGuest by mutableStateOf(true)
     private var sessionState by mutableStateOf<UserSession>(UserSession.Loading)
     private var queueItems by mutableStateOf<List<QueueItemUi>>(emptyList())
@@ -107,6 +122,7 @@ class MainActivity : ComponentActivity() {
     private var lyricsResult by mutableStateOf<LyricsResult?>(null)
     private var isExtendingQueue = false
     private var isLoadingMoreQueue by mutableStateOf(false)
+    private var startupMigrationTriggeredUid: String? = null
 
     private var isLiked by mutableStateOf(false)
     private var likedUrls by mutableStateOf<Set<String>>(emptySet())
@@ -155,7 +171,19 @@ class MainActivity : ComponentActivity() {
             currentArtworkUrl = lastPlayed.artworkUrl
             currentTrackUrl = lastPlayed.url
         }
+        AppLogger.i("MainActivity", "Harmix started (${appUpdateManager.installedVersionLabel})")
+
         observePlaylists()
+        lifecycleScope.launch {
+            innertubeRepository.cachedLibraryFlow.collect { snapshot ->
+                ytMusicPlaylists = snapshot?.playlists.orEmpty().map { it.toModel() }
+            }
+        }
+        lifecycleScope.launch {
+            innertubeRepository.sessionFlow.collect { session ->
+                isYtMusicConnected = session?.isSignedIn == true
+            }
+        }
         lifecycleScope.launch {
             libraryRepository.getLikedUrls().collect { urls ->
                 likedUrls = urls
@@ -164,10 +192,38 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            userSessionRepository.session.collect {
-                sessionState = it
-                isGuest = it !is UserSession.Authenticated
+            combine(userSessionRepository.session, innertubeRepository.sessionFlow) { session, ytm ->
+                Pair(session, ytm?.isSignedIn == true)
+            }.collect { (session, ytmSignedIn) ->
+                sessionState = session
+                isGuest = session !is UserSession.Authenticated
+                val authed = session as? UserSession.Authenticated
+                if (authed != null && ytmSignedIn && startupMigrationTriggeredUid != authed.uid) {
+                    startupMigrationTriggeredUid = authed.uid
+                    launch {
+                        runCatching {
+                            val migrated = ytMusicSyncRepository.migrateLegacyFirestorePlaylistsIfNeeded(authed.uid)
+                            if (migrated > 0) {
+                                AppLogger.i("MainActivity", "Auto-migrated $migrated legacy playlists to YouTube Music")
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Migrated $migrated playlist${if (migrated == 1) "" else "s"} to YouTube Music",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            innertubeRepository.refreshLibraryCache(force = false)
+                        }.onFailure { err ->
+                            AppLogger.w("MainActivity", "Background YT Music migration/refresh skipped: ${err.message}")
+                        }
+                    }
+                }
             }
+        }
+
+        // Silent GitHub Releases auto-update check shortly after app launch
+        lifecycleScope.launch {
+            delay(3_000L)
+            appUpdateManager.checkForUpdate(manual = false)
         }
 
         val sessionToken = SessionToken(this, ComponentName(this, HarmixPlaybackService::class.java))
@@ -182,6 +238,7 @@ class MainActivity : ComponentActivity() {
                         handleWidgetIntent(intent)
                     } catch (e: Exception) {
                         Log.e("Harmix", "Failed to connect MediaController", e)
+                        AppLogger.e("MainActivity", "Failed to connect MediaController", e)
                     }
                 },
                 MoreExecutors.directExecutor()
@@ -189,6 +246,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
+            val updateState by appUpdateManager.state.collectAsState()
             HarmixTheme {
                 Surface(color = MaterialTheme.colorScheme.background) {
                     MainScreen(
@@ -207,6 +265,8 @@ class MainActivity : ComponentActivity() {
                         canSkipPrevious = canSkipPrevious,
                         queueItems = queueItems,
                         playlists = playlists,
+                        ytMusicPlaylists = ytMusicPlaylists,
+                        isYtMusicConnected = isYtMusicConnected,
                         likedUrls = likedUrls,
                         isGuest = isGuest,
                         sessionState = sessionState,
@@ -233,6 +293,8 @@ class MainActivity : ComponentActivity() {
                         onDismissPlaylistDialog = { playlistDialogTarget = null },
                         onSelectPlaylistForTarget = ::addTargetToPlaylist,
                         onCreatePlaylistForTarget = ::createPlaylistAndAddTarget,
+                        onSelectYtPlaylistForTarget = ::addTargetToYtPlaylist,
+                        onCreateYtPlaylistForTarget = ::createYtPlaylistAndAddTarget,
                         currentTrackForPlaylist = currentStreamItemOrNull(),
                         lyricsResult = lyricsResult,
                         onRetrySession = userSessionRepository::refresh,
@@ -245,6 +307,17 @@ class MainActivity : ComponentActivity() {
                         sleepTimerRemainingMs = sleepTimerRemainingMs,
                         onCancelSleepTimer = ::cancelSleepTimer,
                         metadataRepository = metadataRepository
+                    )
+
+                    AppUpdateDialog(
+                        state = updateState,
+                        onDownload = { info ->
+                            lifecycleScope.launch { appUpdateManager.downloadAndInstall(info) }
+                        },
+                        onInstall = { apkFile ->
+                            appUpdateManager.launchApkInstaller(apkFile)
+                        },
+                        onDismiss = { tagName -> appUpdateManager.dismissForNow(tagName) }
                     )
 
                     crashDialogContent?.let { crashText ->
@@ -309,10 +382,8 @@ class MainActivity : ComponentActivity() {
         val controller = mediaController ?: return
         controller.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                // Keep the last known metadata visible while Media3 reconnects or skips
-                // an unplayable stream. Replacing it with an error makes a cold start
-                // look like the app lost the current track.
                 Log.e("Harmix", "Playback error", error)
+                AppLogger.e("Playback", "Player error: ${error.errorCodeName}", error)
                 clearBufferingImmediately()
             }
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -505,10 +576,18 @@ class MainActivity : ComponentActivity() {
         val uid = trackedPlaybackUid
         if (uid != null && (forceHistory || trackedPlaybackMs > HISTORY_THRESHOLD_MS)) {
             lifecycleScope.launch {
-                runCatching {
-                    listeningHistoryRepository.recordPlayedTrack(uid, item)
-                }.onFailure { error ->
-                    Log.e("Harmix", "Failed to record listening history", error)
+                if (innertubeRepository.isSignedIn) {
+                    runCatching {
+                        innertubeRepository.reportPlaybackToYtMusic(item)
+                    }.onFailure { error ->
+                        AppLogger.w("History", "YT Music playback ping failed: ${error.message}")
+                    }
+                } else {
+                    runCatching {
+                        listeningHistoryRepository.recordPlayedTrack(uid, item)
+                    }.onFailure { error ->
+                        Log.e("Harmix", "Failed to record listening history", error)
+                    }
                 }
             }
         }
@@ -707,8 +786,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toggleLikeForItem(item: StreamItem) {
+        if (!isGuest && !innertubeRepository.isSignedIn) {
+            Toast.makeText(this, "Connect YouTube Music in Account to like songs", Toast.LENGTH_SHORT).show()
+            return
+        }
         lifecycleScope.launch {
-            val liked = libraryRepository.toggleLike(item)
+            val liked = runCatching { libraryRepository.toggleLike(item) }.getOrElse { err ->
+                AppLogger.e("Library", "Like toggle failed", err)
+                Toast.makeText(this@MainActivity, err.message ?: "Couldn't update like", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
             if (item.url == currentTrackUrl) {
                 isLiked = liked
                 refreshWidgetLibraryState(item.url)
@@ -811,6 +898,7 @@ class MainActivity : ComponentActivity() {
             if (item.url == currentTrackUrl) refreshWidgetLibraryState(item.url)
         }
     }
+
     private fun createPlaylistAndAddTarget(name: String) {
         if (name.isBlank()) return
         val item = playlistDialogTarget ?: return
@@ -819,6 +907,38 @@ class MainActivity : ComponentActivity() {
             libraryRepository.addSongToPlaylist(newPlaylistId, item)
             playlistDialogTarget = null
             if (item.url == currentTrackUrl) refreshWidgetLibraryState(item.url)
+        }
+    }
+
+    private fun addTargetToYtPlaylist(playlistId: String) {
+        val item = playlistDialogTarget ?: return
+        playlistDialogTarget = null
+        lifecycleScope.launch {
+            runCatching {
+                innertubeRepository.addTracksToYtPlaylist(playlistId, listOf(item))
+            }.onSuccess {
+                Toast.makeText(this@MainActivity, "Added to YouTube Music playlist", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                AppLogger.e("Library", "Add track to YT playlist failed", err)
+                Toast.makeText(this@MainActivity, err.message ?: "Couldn't add to playlist", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun createYtPlaylistAndAddTarget(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        val item = playlistDialogTarget ?: return
+        playlistDialogTarget = null
+        lifecycleScope.launch {
+            runCatching {
+                innertubeRepository.createYtPlaylist(trimmed, listOf(item))
+            }.onSuccess {
+                Toast.makeText(this@MainActivity, "Created '$trimmed' & added track", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                AppLogger.e("Library", "Create YT playlist failed", err)
+                Toast.makeText(this@MainActivity, err.message ?: "Couldn't create playlist", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

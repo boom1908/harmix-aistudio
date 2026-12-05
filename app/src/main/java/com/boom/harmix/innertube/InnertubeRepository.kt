@@ -1,21 +1,23 @@
 package com.boom.harmix.innertube
 
-import android.util.Log
+import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.extractor.StreamItem
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * High-level pure Kotlin YouTube Music repository powered by [InnertubeClient].
+ * High-level pure Kotlin YouTube Music repository powered by [InnertubeClient] and
+ * [YtMusicCacheStore].
  *
- * Solves Harmix's Artist identity bug (exact `browseId` via track watch-links first,
- * strict exact-match artist search second, real artist header portrait + official
- * Top Songs playlist) and powers full YouTube Music account sync (`VLLM` Liked Music,
- * created & saved playlists, subscribed artists, and `FEmusic_mixed_for_you`).
+ * Powers 2-way YouTube Music sync (Liked Music `VLLM`, playlist create/add/remove/rename/delete,
+ * artist subscribe/unsubscribe, live search suggestions & synced history, playback history),
+ * local disk caching for 0ms opens, Explore discovery, and session-aware AutoPlay Radio.
  */
 @Singleton
 class InnertubeRepository @Inject constructor(
@@ -29,7 +31,28 @@ class InnertubeRepository @Inject constructor(
 
     val sessionFlow = sessionStore.session
     val cachedLibraryFlow = cacheStore.librarySnapshot
+    val cachedHistoryFlow = cacheStore.historySnapshot
+    val syncHistoryEnabledFlow = sessionStore.syncHistoryEnabled
+
+    val likedUrlsFlow: Flow<Set<String>> = cachedLibraryFlow.map { snap ->
+        snap?.likedUrls.orEmpty() + snap?.likedPreview.orEmpty().map { it.url }
+    }
+
+    val likedSongsFlow: Flow<List<StreamItem>> = cachedLibraryFlow.map { snap ->
+        snap?.likedPreview.orEmpty().map { it.toStreamItem() }
+    }
+
+    val subscribedArtistIdsFlow: Flow<Set<String>> = cachedLibraryFlow.map { snap ->
+        snap?.subscribedArtists.orEmpty().mapTo(HashSet()) { it.browseId }
+    }
+
     val isSignedIn: Boolean get() = client.isSignedIn
+
+    fun setSyncHistoryEnabled(enabled: Boolean) = sessionStore.setSyncHistoryEnabled(enabled)
+
+    fun isMigrationMarkedDone(uid: String): Boolean = sessionStore.isMigrationMarkedDone(uid)
+
+    fun markMigrationDone(uid: String) = sessionStore.markMigrationDone(uid)
 
     suspend fun verifyAndSaveSession(captured: YtMusicSession): YtMusicSession {
         val scoped = runCatching { client.fetchSessionScope(captured.cookie) }.getOrNull()
@@ -42,7 +65,6 @@ class InnertubeRepository @Inject constructor(
         )
         sessionStore.save(merged)
 
-        // Enrich with real display name, handle & avatar via account_menu.
         val profile = runCatching {
             InnertubeParser.parseAccountMenu(client.accountMenu())
         }.getOrNull()
@@ -51,30 +73,194 @@ class InnertubeRepository @Inject constructor(
             merged.copy(
                 accountName = profile.name,
                 accountHandle = profile.handle,
+                accountEmail = profile.email,
                 accountAvatarUrl = profile.avatarUrl
             )
         } else {
             merged
         }
         sessionStore.save(finalSession)
+        AppLogger.i(TAG, "Verified YT Music session: name=${finalSession.accountName}, email=${finalSession.accountEmail}")
         return finalSession
     }
 
     fun signOut() {
+        AppLogger.i(TAG, "Signing out of YouTube Music session")
         sessionStore.clear()
         cacheStore.clearUserCache()
     }
 
-    /**
-     * Resolves an artist's real YouTube Music channel `browseId` (`UC...`).
-     *
-     * Priority:
-     * 1. In-memory cache
-     * 2. Track's watch-queue artist links (`next(seedVideoId)`) — 100% accurate even for
-     *    ambiguous short names like "ARJN" because it reads the exact channel linked to
-     *    the song the user actually played/liked!
-     * 3. Strict exact-match `ARTISTS` search — refuses partial/wrong matches like Arjan Dhillon.
-     */
+    // ---- 2-Way YouTube Music Write Operations (Optimistic Cache + Remote Sync) ----
+
+    suspend fun toggleLikeTrack(item: StreamItem): Boolean {
+        val videoId = extractVideoIdFromUrl(item.url)
+            ?: throw IllegalArgumentException("Track has no YouTube videoId")
+        val currentlyLiked = (cachedLibraryFlow.value?.likedUrls.orEmpty() +
+            cachedLibraryFlow.value?.likedPreview.orEmpty().map { it.url }).contains(item.url)
+        val targetLiked = !currentlyLiked
+
+        cacheStore.updateLikedOptimistic(item, targetLiked)
+        if (!isSignedIn) return targetLiked
+
+        return try {
+            if (targetLiked) client.likeVideo(videoId) else client.removeLikeVideo(videoId)
+            AppLogger.i(TAG, "2-way like=$targetLiked synced to YT Music for $videoId")
+            targetLiked
+        } catch (e: Exception) {
+            AppLogger.e(TAG, "2-way like=$targetLiked failed for $videoId; rolling back cache", e)
+            cacheStore.updateLikedOptimistic(item, currentlyLiked)
+            throw e
+        }
+    }
+
+    suspend fun createYtPlaylist(
+        title: String,
+        initialTracks: List<StreamItem> = emptyList(),
+        privacyStatus: String = "PRIVATE"
+    ): YtMusicPlaylistCard {
+        val cleanTitle = title.trim().ifBlank { "Untitled Playlist" }
+        val videoIds = initialTracks.mapNotNull { extractVideoIdFromUrl(it.url) }.distinct()
+        val playlistId = client.createPlaylist(cleanTitle, videoIds, privacyStatus)
+        val card = YtMusicPlaylistCard(
+            browseId = "VL$playlistId",
+            playlistId = playlistId,
+            title = cleanTitle,
+            subtitle = if (videoIds.isNotEmpty()) "${videoIds.size} songs" else "YouTube Music",
+            thumbnailUrl = initialTracks.firstOrNull()?.thumbnailUrl,
+            isEditable = true
+        )
+        cacheStore.addPlaylistCardOptimistic(card, initialTracks)
+        AppLogger.i(TAG, "Created YT Music playlist '$cleanTitle' ($playlistId, ${videoIds.size} tracks)")
+        return card
+    }
+
+    suspend fun addTracksToYtPlaylist(playlistId: String, items: List<StreamItem>) {
+        val videoIds = items.mapNotNull { extractVideoIdFromUrl(it.url) }.distinct()
+        if (videoIds.isEmpty()) return
+        val cleanId = playlistId.removePrefix("VL")
+        client.addVideosToPlaylist(cleanId, videoIds)
+        cacheStore.appendTracksToPlaylistOptimistic(cleanId, items)
+        AppLogger.i(TAG, "Added ${videoIds.size} track(s) to YT Music playlist $cleanId")
+    }
+
+    suspend fun removeTrackFromYtPlaylist(
+        playlistId: String,
+        item: StreamItem,
+        knownSetVideoId: String? = null
+    ) {
+        val cleanId = playlistId.removePrefix("VL")
+        val videoId = extractVideoIdFromUrl(item.url)
+            ?: throw IllegalArgumentException("Track has no videoId")
+
+        // Ensure we have setVideoId (refresh playlist once if not cached yet)
+        var setVideoId = knownSetVideoId
+            ?: cacheStore.readPlaylist("VL$cleanId")?.setVideoIds?.get(videoId)
+        if (setVideoId.isNullOrBlank()) {
+            val fresh = fetchRemotePlaylistPage("VL$cleanId")
+            setVideoId = fresh.setVideoIds[videoId]
+        }
+        if (setVideoId.isNullOrBlank()) {
+            throw IllegalStateException("Couldn't find track entry ID to remove from playlist.")
+        }
+
+        client.removeVideoFromPlaylist(cleanId, videoId, setVideoId)
+        cacheStore.removeTrackFromPlaylistOptimistic(cleanId, item.url)
+        AppLogger.i(TAG, "Removed $videoId from YT Music playlist $cleanId")
+    }
+
+    suspend fun renameYtPlaylist(playlistId: String, newTitle: String) {
+        val trimmed = newTitle.trim()
+        if (trimmed.isBlank()) return
+        val cleanId = playlistId.removePrefix("VL")
+        client.renamePlaylist(cleanId, trimmed)
+        cacheStore.renamePlaylistOptimistic(cleanId, trimmed)
+        AppLogger.i(TAG, "Renamed YT Music playlist $cleanId to '$trimmed'")
+    }
+
+    suspend fun deleteYtPlaylist(playlistId: String) {
+        val cleanId = playlistId.removePrefix("VL")
+        client.deletePlaylist(cleanId)
+        cacheStore.deletePlaylistOptimistic(cleanId)
+        AppLogger.i(TAG, "Deleted YT Music playlist $cleanId")
+    }
+
+    suspend fun toggleSubscribeArtist(
+        channelId: String,
+        name: String,
+        avatarUrl: String?,
+        currentlySubscribed: Boolean
+    ): Boolean {
+        if (!channelId.startsWith("UC")) return currentlySubscribed
+        val target = !currentlySubscribed
+        val hit = ArtistSearchHit(browseId = channelId, name = name, avatarUrl = avatarUrl)
+        cacheStore.updateSubscribedArtistOptimistic(hit, target)
+        return try {
+            if (target) client.subscribeChannel(channelId) else client.unsubscribeChannel(channelId)
+            // Update cached artist page so reopening reflects the new state
+            artistFullCache[channelId]?.let { artistFullCache[channelId] = it.copy(isSubscribed = target) }
+            artistHeaderCache[channelId]?.let { artistHeaderCache[channelId] = it.copy(isSubscribed = target) }
+            AppLogger.i(TAG, "2-way artist subscribe=$target synced for $name ($channelId)")
+            target
+        } catch (e: Exception) {
+            cacheStore.updateSubscribedArtistOptimistic(hit, currentlySubscribed)
+            AppLogger.e(TAG, "Artist subscribe toggle failed for $channelId", e)
+            throw e
+        }
+    }
+
+    suspend fun getSearchSuggestions(input: String): List<SearchSuggestionItem> {
+        return runCatching {
+            InnertubeParser.parseSearchSuggestions(
+                client.getSearchSuggestions(input, useAuth = isSignedIn)
+            )
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun removeSearchHistorySuggestion(feedbackToken: String) {
+        if (!isSignedIn || feedbackToken.isBlank()) return
+        runCatching {
+            client.sendFeedback(listOf(feedbackToken))
+            AppLogger.i(TAG, "Deleted YT Music synced search history item")
+        }.onFailure {
+            AppLogger.w(TAG, "Failed deleting YT Music search history item", it)
+        }
+    }
+
+    suspend fun resolveTrackByVideoId(videoId: String): StreamItem {
+        val fallback = StreamItem(
+            title = "YouTube Track",
+            url = "https://www.youtube.com/watch?v=$videoId",
+            thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            uploader = ""
+        )
+        return runCatching {
+            InnertubeParser.parseTrackFromWatchNext(
+                client.next(videoId, useAuth = isSignedIn),
+                targetVideoId = videoId
+            )
+        }.getOrNull() ?: fallback
+    }
+
+    suspend fun refreshListeningHistory(): List<StreamItem> {
+        if (!isSignedIn) return emptyList()
+        val parsed = runCatching {
+            InnertubeParser.parsePlaylistTracks(client.browse("FEmusic_history", useAuth = true))
+        }.getOrNull() ?: return cacheStore.historySnapshot.value
+        if (parsed.tracks.isNotEmpty()) {
+            cacheStore.saveListeningHistory(parsed.tracks)
+        }
+        return parsed.tracks
+    }
+
+    suspend fun reportPlaybackToYtMusic(item: StreamItem) {
+        if (!isSignedIn || !sessionStore.syncHistoryEnabled.value) return
+        val videoId = extractVideoIdFromUrl(item.url) ?: return
+        cacheStore.prependListeningHistoryOptimistic(item)
+        client.reportPlaybackHistory(videoId)
+    }
+
+    // ---- Artist Identity & Pages ----
+
     suspend fun resolveArtistBrowseId(artistName: String, seedVideoId: String? = null): String? {
         val primaryName = splitPrimaryArtist(artistName)
         if (primaryName.isBlank()) return null
@@ -85,7 +271,6 @@ class InnertubeRepository @Inject constructor(
             artistIdCache[nameOnlyKey]?.let { return it }
         }
 
-        // Step 1: Resolve directly from a known song's watch-queue links
         if (!seedVideoId.isNullOrBlank()) {
             val links = runCatching {
                 InnertubeParser.parseTrackArtistLinks(client.next(seedVideoId, useAuth = false), seedVideoId)
@@ -102,7 +287,6 @@ class InnertubeRepository @Inject constructor(
             }
         }
 
-        // Step 2: Strict exact-match ARTISTS search (never fuzzy)
         val searchHits = runCatching {
             InnertubeParser.parseArtistSearch(
                 client.search(primaryName, InnertubeSearchFilter.ARTISTS, useAuth = false)
@@ -120,9 +304,6 @@ class InnertubeRepository @Inject constructor(
         return null
     }
 
-    /**
-     * Lightweight artist header (real portrait avatar + browseId) for the Home "Artists you like" row.
-     */
     suspend fun resolveArtistCard(
         artistName: String,
         seedVideoId: String? = null,
@@ -159,11 +340,6 @@ class InnertubeRepository @Inject constructor(
         )
     }
 
-    /**
-     * Loads the full official Artist page (`UC...`), expanding the artist's linked
-     * "Top songs" playlist (`moreSongsBrowseId`) so the user sees 20-50 real songs
-     * by *that exact artist* with their real circular portrait!
-     */
     suspend fun getArtistPage(
         artistName: String,
         browseId: String? = null,
@@ -178,9 +354,9 @@ class InnertubeRepository @Inject constructor(
             if (cached.topSongs.isNotEmpty()) return cached
         }
 
-        val landing = artistHeaderCache[resolvedId] ?: runCatching {
-            InnertubeParser.parseArtistPage(resolvedId, client.browse(resolvedId, useAuth = false))
-        }.getOrNull() ?: return null
+        val landing = runCatching {
+            InnertubeParser.parseArtistPage(resolvedId, client.browse(resolvedId, useAuth = isSignedIn))
+        }.getOrNull() ?: artistHeaderCache[resolvedId] ?: return null
 
         artistHeaderCache[resolvedId] = landing
 
@@ -194,14 +370,17 @@ class InnertubeRepository @Inject constructor(
             .distinctBy { it.url }
             .take(limit)
 
-        val fullPage = landing.copy(topSongs = finalSongs)
+        val subscribedFromCache = cachedLibraryFlow.value?.subscribedArtists
+            ?.any { it.browseId == resolvedId } == true
+
+        val fullPage = landing.copy(
+            topSongs = finalSongs,
+            isSubscribed = landing.isSubscribed || subscribedFromCache
+        )
         artistFullCache[resolvedId] = fullPage
         return fullPage
     }
 
-    /**
-     * Fetches paginated tracks from any playlist or auto-playlist (`VLLM`, `VLPL...`, `VLOLAK...`).
-     */
     suspend fun fetchPlaylistTracksPaged(
         browseId: String,
         maxTracks: Int = 250,
@@ -247,9 +426,6 @@ class InnertubeRepository @Inject constructor(
         return result.take(maxTracks)
     }
 
-    /**
-     * Fetches all user-created AND saved YouTube Music playlists (`FEmusic_liked_playlists`).
-     */
     suspend fun getLibraryPlaylists(): List<YtMusicPlaylistCard> {
         if (!isSignedIn) return emptyList()
         refreshAccountProfileIfMissing()
@@ -267,23 +443,18 @@ class InnertubeRepository @Inject constructor(
             current.copy(
                 accountName = profile.name,
                 accountHandle = profile.handle,
+                accountEmail = profile.email ?: current.accountEmail,
                 accountAvatarUrl = profile.avatarUrl
             )
         )
     }
 
-    /**
-     * Fetches YouTube Music Liked Music (`VLLM`).
-     */
     suspend fun getLikedMusic(maxTracks: Int = 250): List<StreamItem> {
         if (!isSignedIn) return emptyList()
         return fetchPlaylistTracksPaged("VLLM", maxTracks = maxTracks, useAuth = true)
     }
 
-    /**
-     * Fetches subscribed YouTube Music artists (`FEmusic_library_corpus_artists`).
-     */
-    suspend fun getSubscribedArtists(limit: Int = 12): List<ArtistSearchHit> {
+    suspend fun getSubscribedArtists(limit: Int = 30): List<ArtistSearchHit> {
         if (!isSignedIn) return emptyList()
         val subs = runCatching {
             InnertubeParser.parseLibraryArtists(client.browse("FEmusic_library_corpus_artists", useAuth = true))
@@ -294,10 +465,6 @@ class InnertubeRepository @Inject constructor(
         }.getOrDefault(emptyList()).take(limit)
     }
 
-    /**
-     * Fetches authenticated YouTube Music Home & `FEmusic_mixed_for_you` (Supermix / Discover Mix)
-     * to power personalized Daily Mix and Quick Picks.
-     */
     suspend fun getPersonalizedHomeMixes(): Pair<List<StreamItem>, List<StreamItem>> = coroutineScope {
         if (!isSignedIn) return@coroutineScope emptyList<StreamItem>() to emptyList()
         val homeDef = async {
@@ -313,7 +480,6 @@ class InnertubeRepository @Inject constructor(
 
         val quickPicks = homeData?.quickPicks.orEmpty().distinctBy { it.url }.take(20)
 
-        // Blend tracks from up to 2 personal mixes (Supermix / My Mix / Discover Mix) for variety
         val candidateMixes = (mixedData?.mixPlaylists.orEmpty() + homeData?.mixPlaylists.orEmpty())
             .distinctBy { it.playlistId }
             .shuffled()
@@ -338,9 +504,9 @@ class InnertubeRepository @Inject constructor(
     }
 
     /**
-     * Live BitChord-style library refresh: fetches user's YT Music playlist cards
-     * (`FEmusic_liked_playlists`) and the first page of Liked Music (`VLLM`) in parallel,
-     * saving them straight to local disk cache in ~1-2 seconds (zero Firestore timeout risk).
+     * Live BitChord-style library refresh: fetches user's YT Music playlist cards,
+     * Liked Music (`VLLM`), and subscribed artists in parallel and persists ALL of them
+     * into [YtMusicCacheStore] for 0ms opens and offline browsing.
      */
     suspend fun refreshLibraryCache(force: Boolean = false): CachedLibrarySnapshot = coroutineScope {
         if (!isSignedIn) {
@@ -359,7 +525,7 @@ class InnertubeRepository @Inject constructor(
         val likedDef = async {
             runCatching {
                 val root = client.browse("VLLM", useAuth = true)
-                val (headerTitle, headerThumb) = InnertubeParser.parsePlaylistHeader(root)
+                val (headerTitle, headerThumb, _) = InnertubeParser.parsePlaylistHeader(root)
                 val firstPage = InnertubeParser.parsePlaylistTracks(root)
                 RemotePlaylistPage(
                     browseId = "VLLM",
@@ -367,15 +533,21 @@ class InnertubeRepository @Inject constructor(
                     thumbnailUrl = headerThumb ?: firstPage.tracks.firstOrNull()?.thumbnailUrl,
                     tracks = firstPage.tracks,
                     continuation = firstPage.continuation,
+                    setVideoIds = firstPage.setVideoIds,
+                    isEditable = false,
                     fromCache = false,
                     cachedAtMs = System.currentTimeMillis()
                 )
             }.getOrNull()
         }
+        val artistsDef = async {
+            runCatching { getSubscribedArtists(limit = 40) }.getOrDefault(emptyList())
+        }
 
         profileDef.await()
         val playlists = playlistsDef.await()
         val likedPage = likedDef.await()
+        val subscribedArtists = artistsDef.await()
 
         if (likedPage != null && likedPage.tracks.isNotEmpty()) {
             cacheStore.savePlaylist(likedPage)
@@ -384,20 +556,17 @@ class InnertubeRepository @Inject constructor(
         val likedPreview = likedPage?.tracks.orEmpty()
         cacheStore.saveLibrarySnapshot(
             playlists = playlists,
-            likedPreview = likedPreview.take(40),
-            likedTotalHint = likedPreview.size
+            likedPreview = likedPreview.take(100),
+            likedTotalHint = likedPreview.size,
+            subscribedArtists = subscribedArtists
         )
+        AppLogger.i(TAG, "Refreshed YT Music cache: ${playlists.size} playlists, ${likedPreview.size} liked, ${subscribedArtists.size} artists")
         cacheStore.librarySnapshot.value ?: CachedLibrarySnapshot()
     }
 
-    /** Instant 0ms disk/memory read for a remote YouTube Music or Explore playlist. */
     suspend fun getCachedPlaylistPage(browseId: String): RemotePlaylistPage? =
         cacheStore.readPlaylist(browseId)
 
-    /**
-     * Fetches a live YouTube Music or curated playlist's first page (plus continuation token)
-     * and persists it in [YtMusicCacheStore] for instant repeat opens.
-     */
     suspend fun fetchRemotePlaylistPage(
         browseId: String,
         fallbackTitle: String = "",
@@ -410,12 +579,11 @@ class InnertubeRepository @Inject constructor(
         }
         val useAuth = isSignedIn
         val root = client.browse(normalizedId, useAuth = useAuth)
-        val (headerTitle, headerThumb) = InnertubeParser.parsePlaylistHeader(root)
+        val (headerTitle, headerThumb, headerEditable) = InnertubeParser.parsePlaylistHeader(root)
         val parsed = InnertubeParser.parsePlaylistTracks(root)
         val tracks = if (parsed.tracks.isNotEmpty()) {
             parsed.tracks
         } else {
-            // Some RD/mix playlists serve tracks via `nextPlaylist` instead of `browse`
             runCatching {
                 InnertubeParser.parseWatchQueue(
                     client.nextPlaylist(normalizedId.removePrefix("VL"), useAuth = useAuth)
@@ -423,22 +591,25 @@ class InnertubeRepository @Inject constructor(
             }.getOrDefault(emptyList())
         }
 
+        val isEditable = headerEditable && !normalizedId.equals("VLLM", ignoreCase = true)
+
         val page = RemotePlaylistPage(
             browseId = normalizedId,
             title = headerTitle ?: fallbackTitle.ifBlank { "Playlist" },
             thumbnailUrl = headerThumb ?: fallbackThumb ?: tracks.firstOrNull()?.thumbnailUrl,
             tracks = tracks,
             continuation = parsed.continuation,
+            setVideoIds = parsed.setVideoIds,
+            isEditable = isEditable,
             fromCache = false,
             cachedAtMs = System.currentTimeMillis()
         )
-        if (page.tracks.isNotEmpty()) {
+        if (page.tracks.isNotEmpty() || isEditable) {
             cacheStore.savePlaylist(page)
         }
         return page
     }
 
-    /** Loads the next continuation page for an open remote playlist and updates its cache. */
     suspend fun loadMoreRemotePlaylist(current: RemotePlaylistPage): RemotePlaylistPage {
         val token = current.continuation?.takeIf { it.isNotBlank() } ?: return current
         val nextPage = InnertubeParser.parsePlaylistTracks(
@@ -451,9 +622,11 @@ class InnertubeRepository @Inject constructor(
                 if (seen.add(track.url)) add(track)
             }
         }
+        val mergedSetIds = current.setVideoIds + nextPage.setVideoIds
         val updated = current.copy(
             tracks = appended,
             continuation = nextPage.continuation,
+            setVideoIds = mergedSetIds,
             fromCache = false,
             cachedAtMs = System.currentTimeMillis()
         )
@@ -461,7 +634,6 @@ class InnertubeRepository @Inject constructor(
         return updated
     }
 
-    /** Pure Kotlin instant song search via InnerTube `WEB_REMIX`. */
     suspend fun searchSongs(query: String, limit: Int = 25): List<StreamItem> {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return emptyList()
@@ -482,7 +654,6 @@ class InnertubeRepository @Inject constructor(
         return (songsOnly + broad).distinctBy { it.url }.take(limit)
     }
 
-    /** Pure Kotlin artist search via InnerTube `WEB_REMIX`. */
     suspend fun searchArtists(query: String, limit: Int = 8): List<ArtistSearchHit> {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return emptyList()
@@ -493,7 +664,6 @@ class InnertubeRepository @Inject constructor(
         }.getOrDefault(emptyList()).take(limit)
     }
 
-    /** Pure Kotlin playlist search via InnerTube `WEB_REMIX`. */
     suspend fun searchPlaylists(query: String, limit: Int = 12): List<YtMusicPlaylistCard> {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return emptyList()
@@ -504,11 +674,6 @@ class InnertubeRepository @Inject constructor(
         }.getOrDefault(emptyList()).take(limit)
     }
 
-    /**
-     * BitChord-style continuous AutoPlay Radio queue powered by InnerTube `next` (`RDAMVM<id>`).
-     * Strictly excludes already-queued and recently-played tracks and enforces artist spacing
-     * so Up Next never loops over the same stale tracks.
-     */
     suspend fun getRadioQueue(
         videoId: String,
         excludeUrls: Set<String> = emptySet(),
@@ -534,10 +699,6 @@ class InnertubeRepository @Inject constructor(
         return diversifyByArtist(candidates).take(limit)
     }
 
-    /**
-     * Pure Kotlin curated Trending feed (South Indian + Global chart hits) so Home
-     * renders rapidly without waiting for Python initialization.
-     */
     suspend fun getTrendingCurated(limit: Int = 20): List<StreamItem> = coroutineScope {
         val queries = listOf(
             "Latest Tamil hit songs 2026",
@@ -556,13 +717,8 @@ class InnertubeRepository @Inject constructor(
             .take(limit)
     }
 
-    /** Instant 0ms disk/memory read for the Explore discovery hub inside Search. */
     suspend fun getCachedExploreFeed(): ExploreFeedData? = cacheStore.readExplore()
 
-    /**
-     * Fetches the rich Explore discovery hub (Moods & Genres cards, Featured Mixes/Playlists,
-     * New Releases, and Top Picks) with local disk caching (stale-while-revalidate).
-     */
     suspend fun getExploreFeed(forceRefresh: Boolean = false): ExploreFeedData = coroutineScope {
         val cached = cacheStore.readExplore()
         if (!forceRefresh && cached != null && cacheStore.isFresh(cached.cachedAtMs, YtMusicCacheStore.EXPLORE_TTL_MS)) {
@@ -628,9 +784,6 @@ class InnertubeRepository @Inject constructor(
         feed
     }
 
-    /**
-     * Resolves multiple artists' real avatars and browseIds in parallel for Home screen.
-     */
     suspend fun resolveArtistCardsParallel(
         seeds: List<Triple<String, String?, String?>>
     ): List<ArtistSearchHit> = coroutineScope {
@@ -649,9 +802,6 @@ class InnertubeRepository @Inject constructor(
             .distinctBy { it.browseId.ifBlank { normalizeArtistName(it.name) } }
     }
 
-    /**
-     * Pure Kotlin YouTube Music lyrics lookup via `next(videoId)` -> `browse("MPLYt...")`.
-     */
     suspend fun getYtMusicLyrics(videoId: String): String? {
         if (videoId.isBlank()) return null
         return runCatching {
@@ -697,7 +847,6 @@ class InnertubeRepository @Inject constructor(
 
     private fun splitPrimaryArtist(raw: String): String {
         val cleaned = raw.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "").trim()
-        // Take the lead artist if multiple artists are joined by comma / & / feat.
         return cleaned
             .split(Regex("""\s*(?:,|&|feat\.?|ft\.?|×| x )\s*""", RegexOption.IGNORE_CASE))
             .firstOrNull()

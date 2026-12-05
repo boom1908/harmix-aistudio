@@ -1,6 +1,7 @@
 package com.boom.harmix.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -17,8 +18,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,9 +51,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.innertube.InnertubeClient
 import com.boom.harmix.innertube.YtMusicSession
 import com.boom.harmix.ui.theme.Charcoal
@@ -62,31 +66,58 @@ import com.boom.harmix.ui.theme.PureBlack
 import com.boom.harmix.ui.theme.SoftGrey
 import org.json.JSONObject
 
-private const val YTM_LOGIN_URL =
+private const val YTM_LOGIN_BASE_URL =
     "https://accounts.google.com/ServiceLogin" +
         "?ltmpl=music&service=youtube&prompt=select_account" +
         "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
 /**
- * In-app YouTube Music sign-in screen modeled after BitChord's WebSession flow.
+ * In-app YouTube Music sign-in screen.
  *
- * Loads the real Google sign-in page redirecting to `music.youtube.com`, reads
- * `window.ytcfg` + session cookies once signed in, and lets the user confirm
- * (giving multi-channel / brand accounts time to switch profiles before saving).
+ * Includes safe auto-redirect (Fix A): if Google lands on an account-manager /
+ * security-checkup interstitial *after* valid YouTube Music session cookies already
+ * exist, we bounce straight to `music.youtube.com` once automatically, and also
+ * provide a top-bar "YT Music" button + history-aware Back navigation.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YtMusicLoginScreen(
+    expectedEmail: String? = null,
+    clearCookiesOnStart: Boolean = false,
     onCaptured: (YtMusicSession) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
-
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var loadProgress by remember { mutableIntStateOf(0) }
     var isOnMusicSignedIn by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("Sign in to your Google account for YouTube Music") }
+    var autoRedirectCount by remember { mutableIntStateOf(0) }
+    var statusText by remember(expectedEmail) {
+        mutableStateOf(
+            if (!expectedEmail.isNullOrBlank()) {
+                "Sign in with $expectedEmail for YouTube Music"
+            } else {
+                "Sign in to your Google account for YouTube Music"
+            }
+        )
+    }
+
+    BackHandler {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onBack()
+        }
+    }
+
+    val loginUrl = remember(expectedEmail) {
+        if (!expectedEmail.isNullOrBlank()) {
+            "$YTM_LOGIN_BASE_URL&Email=${Uri.encode(expectedEmail)}"
+        } else {
+            YTM_LOGIN_BASE_URL
+        }
+    }
 
     fun probeSignedInState(view: WebView?) {
         view ?: return
@@ -161,6 +192,7 @@ fun YtMusicLoginScreen(
                     authUser = obj?.optString("authUser", "0").orEmpty().ifBlank { "0" },
                     clientVersion = obj?.optString("clientVersion").orEmpty().ifBlank { null }
                 )
+                AppLogger.i("YtMusicLogin", "Captured YouTube Music session")
                 onCaptured(session)
             } else {
                 isCapturing = false
@@ -194,17 +226,39 @@ fun YtMusicLoginScreen(
                         tint = Ivory
                     )
                 }
-                Column(modifier = Modifier.weight(1f).padding(start = 4.dp, end = 12.dp)) {
+                Column(modifier = Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
                     Text(
                         text = "Connect YouTube Music",
                         color = Ivory,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = statusText,
                         color = SoftGrey,
                         style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        webViewRef?.loadUrl("${InnertubeClient.MUSIC_ORIGIN}/")
+                    },
+                    border = BorderStroke(1.dp, GlassSpecularBorder),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("ytm_login_open_music_button")
+                ) {
+                    Text(
+                        text = "YT Music",
+                        color = Ivory,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
                 }
@@ -224,9 +278,11 @@ fun YtMusicLoginScreen(
                 factory = { context ->
                     val cookieManager = CookieManager.getInstance()
                     cookieManager.setAcceptCookie(true)
-                    // Clear stale WebView cookies so switching accounts works cleanly
-                    cookieManager.removeAllCookies(null)
-                    cookieManager.flush()
+                    if (clearCookiesOnStart) {
+                        AppLogger.i("YtMusicLogin", "Clearing WebView cookies for account switch")
+                        cookieManager.removeAllCookies(null)
+                        cookieManager.flush()
+                    }
 
                     WebView(context).apply {
                         cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -243,13 +299,35 @@ fun YtMusicLoginScreen(
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                if (url != null && url.startsWith(InnertubeClient.MUSIC_ORIGIN)) {
+                                if (url.isNullOrBlank()) return
+
+                                if (url.startsWith(InnertubeClient.MUSIC_ORIGIN)) {
                                     probeSignedInState(view)
+                                    return
+                                }
+
+                                // Safe Fix (A): if Google drops the user onto Account Manager /
+                                // post-login interstitial even though valid YouTube Music session
+                                // cookies already exist, redirect once straight to music.youtube.com.
+                                val isAccountInterstitial =
+                                    url.contains("myaccount.google.com", ignoreCase = true) ||
+                                        url.contains("ManageAccount", ignoreCase = true) ||
+                                        url.contains("gds.google.com/web/chip", ignoreCase = true)
+                                if (isAccountInterstitial && autoRedirectCount < 1) {
+                                    val musicCookie = runCatching {
+                                        CookieManager.getInstance().getCookie(InnertubeClient.MUSIC_ORIGIN)
+                                    }.getOrNull().orEmpty()
+                                    if (YtMusicSession.extractSapisid(musicCookie) != null) {
+                                        autoRedirectCount += 1
+                                        statusText = "Redirecting to YouTube Music..."
+                                        AppLogger.i("YtMusicLogin", "Auto-redirecting from $url to YouTube Music")
+                                        view?.loadUrl("${InnertubeClient.MUSIC_ORIGIN}/")
+                                    }
                                 }
                             }
                         }
                         webViewRef = this
-                        loadUrl(YTM_LOGIN_URL)
+                        loadUrl(loginUrl)
                     }
                 }
             )
@@ -290,7 +368,7 @@ fun YtMusicLoginScreen(
                         fontSize = 13.5.sp
                     )
                     Text(
-                        text = "Sync Liked Music, saved playlists & mixes",
+                        text = "2-way sync Liked Music, playlists & artists",
                         color = SoftGrey,
                         fontSize = 11.5.sp
                     )
@@ -319,7 +397,6 @@ fun YtMusicLoginScreen(
 
 private fun decodeJsStringResult(raw: String?): String {
     if (raw.isNullOrBlank() || raw == "null") return "{}"
-    // WebView evaluateJavascript wraps returned strings in double-quotes with JSON escapes.
     return runCatching {
         JSONObject("{\"v\":$raw}").getString("v")
     }.getOrDefault(raw.trim('"'))

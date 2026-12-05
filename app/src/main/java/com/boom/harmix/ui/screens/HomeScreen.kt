@@ -45,6 +45,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.EmptyState
+import com.boom.harmix.ui.components.LocalBottomOverlayPadding
 import com.boom.harmix.ui.components.MediaCard
 import com.boom.harmix.ui.components.PageHeader
 import com.boom.harmix.ui.components.SectionTitle
@@ -97,11 +100,17 @@ fun HomeScreen(
     likedUrls: Set<String>,
     onToggleLike: (StreamItem) -> Unit,
     onOpenPlaylist: (Long) -> Unit = {},
-    onOpenArtist: (ArtistUi) -> Unit = {}
+    onOpenRemotePlaylist: (browseId: String, title: String, thumb: String?) -> Unit = { _, _, _ -> },
+    onOpenArtist: (ArtistUi) -> Unit = {},
+    onOpenDiagnostics: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var optionsSheetTarget by remember { mutableStateOf<StreamItem?>(null) }
     val context = LocalContext.current
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
+
+    var logoTapCount by remember { mutableIntStateOf(0) }
+    var lastLogoTapMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(isGuest) { viewModel.loadRecommendations() }
 
@@ -109,7 +118,26 @@ fun HomeScreen(
         PageHeader(
             title = greetingForCurrentTime() + username?.let { ", $it" }.orEmpty(),
             subtitle = if (username != null) "Personalized daily mix & what's trending"
-            else "Here's what's trending right now"
+            else "Here's what's trending right now",
+            onLogoClick = {
+                val now = System.currentTimeMillis()
+                val next = if (now - lastLogoTapMs > 2_000L) 1 else logoTapCount + 1
+                lastLogoTapMs = now
+                if (next >= 7) {
+                    logoTapCount = 0
+                    onOpenDiagnostics()
+                } else {
+                    logoTapCount = next
+                    if (next >= 5) {
+                        val remaining = 7 - next
+                        Toast.makeText(
+                            context,
+                            "$remaining more tap${if (remaining == 1) "" else "s"} to open diagnostics",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
         )
 
         when (val state = uiState) {
@@ -132,12 +160,11 @@ fun HomeScreen(
                         detail = "Pull up a search and start listening — your feed will fill up."
                     )
                 } else if (isGuest) {
-                    // GUEST MODE: Kept exactly as it was
                     val featured = state.items.take(8)
                     val rest = state.items.drop(8)
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp)
+                        contentPadding = PaddingValues(bottom = bottomOverlayPadding + 20.dp)
                     ) {
                         item {
                             Shelf(
@@ -171,7 +198,6 @@ fun HomeScreen(
                         }
                     }
                 } else {
-                    // AUTHENTICATED USER MODE: Redesigned matching HTML model
                     UserHomeContent(
                         dailyMix = state.dailyMix,
                         recentPlaylists = state.recentPlaylists,
@@ -179,15 +205,26 @@ fun HomeScreen(
                         trending = state.items,
                         artists = state.topArtists,
                         likedUrls = likedUrls,
+                        bottomPadding = bottomOverlayPadding + 24.dp,
                         onItemClick = onItemClick,
                         onPlayQueue = onPlayQueue,
                         onMoreClick = { optionsSheetTarget = it },
                         onToggleLike = onToggleLike,
-                        onOpenPlaylist = onOpenPlaylist,
+                        onOpenPlaylistCard = { pl ->
+                            if (!pl.remoteBrowseId.isNullOrBlank()) {
+                                onOpenRemotePlaylist(
+                                    pl.remoteBrowseId,
+                                    pl.name,
+                                    pl.songs.firstOrNull()?.thumbnailUrl
+                                )
+                            } else {
+                                onOpenPlaylist(pl.id)
+                            }
+                        },
                         onOpenArtist = onOpenArtist,
                         onSaveDailyMix = {
-                            viewModel.savePlaylist("Daily Mix - ${todayString()}", state.dailyMix) {
-                                Toast.makeText(context, "Daily Mix saved to Library!", Toast.LENGTH_SHORT).show()
+                            viewModel.savePlaylist("Daily Mix - ${todayString()}", state.dailyMix) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         }
                     )
@@ -216,17 +253,18 @@ private fun UserHomeContent(
     trending: List<StreamItem>,
     artists: List<ArtistUi>,
     likedUrls: Set<String>,
+    bottomPadding: androidx.compose.ui.unit.Dp,
     onItemClick: (StreamItem) -> Unit,
     onPlayQueue: (List<StreamItem>, Int) -> Unit,
     onMoreClick: (StreamItem) -> Unit,
     onToggleLike: (StreamItem) -> Unit,
-    onOpenPlaylist: (Long) -> Unit,
+    onOpenPlaylistCard: (com.boom.harmix.data.local.PlaylistUi) -> Unit,
     onOpenArtist: (ArtistUi) -> Unit,
     onSaveDailyMix: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 36.dp),
+        contentPadding = PaddingValues(bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. HERO ROW: Daily Mix Card (58% width, 2x2 collage) + Side Stack of 3 playlists
@@ -238,7 +276,6 @@ private fun UserHomeContent(
                     .height(206.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Daily Mix Card (58% width)
                 DailyMixCard(
                     songs = dailyMix,
                     modifier = Modifier
@@ -248,7 +285,6 @@ private fun UserHomeContent(
                     onSave = onSaveDailyMix
                 )
 
-                // Right Side: 3 stacked compact playlist cards
                 Column(
                     modifier = Modifier
                         .weight(0.42f)
@@ -263,7 +299,7 @@ private fun UserHomeContent(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
-                                onClick = { onOpenPlaylist(pl.id) }
+                                onClick = { onOpenPlaylistCard(pl) }
                             )
                         }
                     } else {

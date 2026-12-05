@@ -21,17 +21,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,14 +61,17 @@ import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.EmptyState
 import com.boom.harmix.ui.components.GhostPillButton
 import com.boom.harmix.ui.components.GoldPillButton
+import com.boom.harmix.ui.components.LocalBottomOverlayPadding
 import com.boom.harmix.ui.components.PlaylistShareDialog
 import com.boom.harmix.ui.components.TrackRow
 import com.boom.harmix.ui.theme.Bone
 import com.boom.harmix.ui.theme.Charcoal
 import com.boom.harmix.ui.theme.EmberRed
+import com.boom.harmix.ui.theme.GlassBorder
 import com.boom.harmix.ui.theme.GlassSpecularBorder
 import com.boom.harmix.ui.theme.Ivory
 import com.boom.harmix.ui.theme.PureBlack
+import com.boom.harmix.ui.theme.Sand
 import com.boom.harmix.ui.theme.SoftGrey
 import com.boom.harmix.ui.viewmodel.RemotePlaylistUiState
 import com.boom.harmix.ui.viewmodel.RemotePlaylistViewModel
@@ -85,7 +94,10 @@ fun RemotePlaylistScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSavingCopy by viewModel.isSavingCopy.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     var showShare by remember { mutableStateOf(false) }
+    var showRename by remember { mutableStateOf(false) }
+    var showDelete by remember { mutableStateOf(false) }
     var optionsTarget by remember { mutableStateOf<StreamItem?>(null) }
 
     LaunchedEffect(browseId) {
@@ -98,6 +110,7 @@ fun RemotePlaylistScreen(
     val displayTitle = page?.title?.takeIf { it.isNotBlank() } ?: initialTitle.ifBlank { "Playlist" }
     val heroThumb = page?.thumbnailUrl ?: initialThumb ?: songs.firstOrNull()?.thumbnailUrl
     val isLikedMusic = browseId.equals("VLLM", ignoreCase = true) || browseId.equals("LM", ignoreCase = true)
+    val isEditable = !isGuest && !isLikedMusic && (page?.isEditable == true) && viewModel.isYtMusicSignedIn
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -113,6 +126,22 @@ fun RemotePlaylistScreen(
                 Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = Bone)
             }
             Spacer(Modifier.weight(1f))
+
+            if (isEditable) {
+                IconButton(
+                    onClick = { showRename = true },
+                    modifier = Modifier.testTag("remote_playlist_rename")
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = "Rename playlist", tint = Ivory)
+                }
+                IconButton(
+                    onClick = { showDelete = true },
+                    modifier = Modifier.testTag("remote_playlist_delete")
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Delete playlist", tint = EmberRed)
+                }
+            }
+
             if (songs.isNotEmpty()) {
                 IconButton(
                     onClick = { showShare = true },
@@ -120,16 +149,12 @@ fun RemotePlaylistScreen(
                 ) {
                     Icon(Icons.Filled.Share, contentDescription = "Share or download playlist", tint = Ivory)
                 }
-                if (!isGuest) {
+                if (!isGuest && !isEditable && !isLikedMusic) {
                     IconButton(
                         enabled = !isSavingCopy,
                         onClick = {
-                            viewModel.saveCopyToHarmix(displayTitle, songs) {
-                                Toast.makeText(
-                                    context,
-                                    "Saved \"$displayTitle\" to Harmix Library",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                            viewModel.saveCopyToYtMusic(displayTitle, songs) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
                         modifier = Modifier.testTag("remote_playlist_save_copy")
@@ -143,7 +168,7 @@ fun RemotePlaylistScreen(
                         } else {
                             Icon(
                                 Icons.Filled.BookmarkAdd,
-                                contentDescription = "Save copy to Harmix",
+                                contentDescription = "Save copy to YouTube Music",
                                 tint = Ivory
                             )
                         }
@@ -193,7 +218,7 @@ fun RemotePlaylistScreen(
             }
 
             is RemotePlaylistUiState.Content -> {
-                LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = bottomOverlayPadding + 24.dp)) {
                     item {
                         Column(
                             modifier = Modifier
@@ -249,6 +274,7 @@ fun RemotePlaylistScreen(
 
                             val metaLine = buildString {
                                 append("${songs.size} songs")
+                                if (isEditable) append(" · 2-way synced")
                                 if (state.isRefreshing) append(" · Updating...")
                                 else if (!state.errorBanner.isNullOrBlank()) append(" · ${state.errorBanner}")
                             }
@@ -287,7 +313,8 @@ fun RemotePlaylistScreen(
                             Spacer(Modifier.height(12.dp))
                             EmptyState(
                                 title = "No playable tracks found",
-                                detail = "Try refreshing or check your YouTube Music account connection."
+                                detail = if (isEditable) "Add songs to this playlist from Search, Home, or the player."
+                                else "Try refreshing or check your YouTube Music account connection."
                             )
                         }
                     } else {
@@ -342,7 +369,79 @@ fun RemotePlaylistScreen(
             onDismiss = { optionsTarget = null },
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
-            onAddToPlaylistRequest = onAddToPlaylistRequest
+            onAddToPlaylistRequest = onAddToPlaylistRequest,
+            onRemoveFromPlaylist = if (isEditable) {
+                {
+                    viewModel.removeTrack(song) { _, msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } else null
+        )
+    }
+
+    if (showRename) {
+        var newName by remember(displayTitle) { mutableStateOf(displayTitle) }
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            containerColor = Charcoal,
+            title = { Text("Rename Playlist", color = Ivory, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Ivory,
+                        unfocusedBorderColor = GlassBorder,
+                        focusedTextColor = Ivory,
+                        unfocusedTextColor = Ivory,
+                        cursorColor = Ivory
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("remote_playlist_rename_input")
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRename = false
+                        viewModel.renamePlaylist(newName) { _, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) { Text("Save", color = Ivory, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) { Text("Cancel", color = Sand) }
+            }
+        )
+    }
+
+    if (showDelete) {
+        AlertDialog(
+            onDismissRequest = { showDelete = false },
+            containerColor = Charcoal,
+            title = { Text("Delete Playlist?", color = Ivory, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "This permanently deletes \"$displayTitle\" from your YouTube Music account.",
+                    color = SoftGrey
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDelete = false
+                        viewModel.deletePlaylist { ok, msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            if (ok) onBack()
+                        }
+                    }
+                ) { Text("Delete", color = EmberRed, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDelete = false }) { Text("Cancel", color = Sand) }
+            }
         )
     }
 

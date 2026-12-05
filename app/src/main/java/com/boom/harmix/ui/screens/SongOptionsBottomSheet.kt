@@ -43,7 +43,8 @@ fun SongOptionsBottomSheet(
     onPlayNext: (StreamItem) -> Unit,
     onAddToQueue: (StreamItem) -> Unit,
     onAddToPlaylistRequest: (StreamItem) -> Unit,
-    onRemoveFromQueue: (() -> Unit)? = null
+    onRemoveFromQueue: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
 
@@ -87,6 +88,31 @@ fun SongOptionsBottomSheet(
                     onDismiss()
                 }
             )
+
+            if (onRemoveFromPlaylist != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onRemoveFromPlaylist()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Remove from playlist",
+                        tint = EmberRed
+                    )
+                    Text(
+                        text = "Remove from Playlist",
+                        color = EmberRed,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+                }
+            }
 
             if (onRemoveFromQueue != null) {
                 Row(

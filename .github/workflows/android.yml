@@ -84,7 +84,7 @@ jobs:
           fi
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=0.1.${{ github.run_number }} --no-daemon
 
       - name: Package APK into ZIP for Fast Download
         run: |

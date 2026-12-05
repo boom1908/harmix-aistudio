@@ -9,10 +9,12 @@ import com.boom.harmix.data.local.entity.PlaylistEntity
 import com.boom.harmix.data.local.entity.PlaylistSongCrossRef
 import com.boom.harmix.data.local.entity.SavedSongEntity
 import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.innertube.InnertubeRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,22 +22,31 @@ import javax.inject.Singleton
 data class PlaylistUi(
     val id: Long,
     val name: String,
-    val songs: List<StreamItem>
+    val songs: List<StreamItem>,
+    val remoteBrowseId: String? = null
 )
 
+/**
+ * Unified library repository:
+ * - Guest Mode: local Room database.
+ * - Authenticated Mode: 2-way YouTube Music via [InnertubeRepository] + local disk cache.
+ *   Never writes new playlists or liked songs to Firestore (Firestore is kept solely for
+ *   Harmix-exclusive user profile, listening time, and one-time legacy playlist migration).
+ */
 @Singleton
 class LibraryRepository @Inject constructor(
     private val savedSongDao: SavedSongDao,
     private val playlistDao: PlaylistDao,
     private val userSessionRepository: UserSessionRepository,
-    private val firestoreLibraryRepository: FirestoreLibraryRepository
+    private val firestoreLibraryRepository: FirestoreLibraryRepository,
+    private val innertubeRepository: InnertubeRepository
 ) {
 
     fun getSavedSongs(): Flow<List<StreamItem>> =
         userSessionRepository.session.flatMapLatest { session ->
             when (session) {
                 UserSession.Guest -> savedSongDao.getAllSongs().map { list -> list.map { it.toStreamItem() } }
-                is UserSession.Authenticated -> firestoreLibraryRepository.getSavedSongs(session.uid)
+                is UserSession.Authenticated -> innertubeRepository.likedSongsFlow
                 else -> emptyFlow()
             }
         }
@@ -44,7 +55,7 @@ class LibraryRepository @Inject constructor(
         userSessionRepository.session.flatMapLatest { session ->
             when (session) {
                 UserSession.Guest -> savedSongDao.getLikedSongs().map { list -> list.map { it.toStreamItem() } }
-                is UserSession.Authenticated -> firestoreLibraryRepository.getLikedSongs(session.uid)
+                is UserSession.Authenticated -> innertubeRepository.likedSongsFlow
                 else -> emptyFlow()
             }
         }
@@ -53,27 +64,40 @@ class LibraryRepository @Inject constructor(
         userSessionRepository.session.flatMapLatest { session ->
             when (session) {
                 UserSession.Guest -> savedSongDao.getLikedUrls().map { it.toSet() }
-                is UserSession.Authenticated -> firestoreLibraryRepository.getLikedUrls(session.uid)
+                is UserSession.Authenticated -> innertubeRepository.likedUrlsFlow
                 else -> emptyFlow()
             }
         }
 
     suspend fun saveSong(item: StreamItem) {
-        authenticatedUid()?.let {
-            firestoreLibraryRepository.saveSong(it, item)
-        } ?: savedSongDao.insertSong(item.toEntity(liked = true))
+        if (authenticatedUid() != null) {
+            if (innertubeRepository.isSignedIn) {
+                val alreadyLiked = innertubeRepository.cachedLibraryFlow.value?.likedUrls?.contains(item.url) == true
+                if (!alreadyLiked) innertubeRepository.toggleLikeTrack(item)
+            }
+            return
+        }
+        savedSongDao.insertSong(item.toEntity(liked = true))
     }
 
     suspend fun removeSong(item: StreamItem) {
-        authenticatedUid()?.let {
-            firestoreLibraryRepository.removeSong(it, item)
-        } ?: savedSongDao.deleteSongByUrl(item.url)
+        if (authenticatedUid() != null) {
+            if (innertubeRepository.isSignedIn) {
+                val liked = innertubeRepository.cachedLibraryFlow.value?.likedUrls?.contains(item.url) == true
+                if (liked) innertubeRepository.toggleLikeTrack(item)
+            }
+            return
+        }
+        savedSongDao.deleteSongByUrl(item.url)
     }
 
-    /** Heart toggle used by the player and track rows. */
+    /** Heart toggle used by the player and track rows (2-way synced with YouTube Music). */
     suspend fun toggleLike(item: StreamItem): Boolean {
-        authenticatedUid()?.let {
-            return firestoreLibraryRepository.toggleLike(it, item)
+        if (authenticatedUid() != null) {
+            if (!innertubeRepository.isSignedIn) {
+                return false
+            }
+            return innertubeRepository.toggleLikeTrack(item)
         }
         val alreadySaved = savedSongDao.isSongSaved(item.url)
         return if (!alreadySaved) {
@@ -86,9 +110,12 @@ class LibraryRepository @Inject constructor(
         }
     }
 
-    suspend fun isSongSaved(url: String): Boolean =
-        authenticatedUid()?.let { firestoreLibraryRepository.isSongSaved(it, url) }
-            ?: savedSongDao.isSongSaved(url)
+    suspend fun isSongSaved(url: String): Boolean {
+        if (authenticatedUid() != null) {
+            return innertubeRepository.cachedLibraryFlow.value?.likedUrls?.contains(url) == true
+        }
+        return savedSongDao.isSongSaved(url)
+    }
 
     fun getPlaylists(): Flow<List<PlaylistUi>> =
         userSessionRepository.session.flatMapLatest { session ->
@@ -102,12 +129,11 @@ class LibraryRepository @Inject constructor(
                         )
                     }
                 }
-                is UserSession.Authenticated -> firestoreLibraryRepository.getPlaylists(session.uid)
+                is UserSession.Authenticated -> flowOf(emptyList())
                 else -> emptyFlow()
             }
         }
 
-    /** Single playlist with its songs in saved order. */
     fun getPlaylist(playlistId: Long): Flow<PlaylistUi?> =
         userSessionRepository.session.flatMapLatest { session ->
             when (session) {
@@ -124,74 +150,41 @@ class LibraryRepository @Inject constructor(
             }
         }
 
-    suspend fun createPlaylist(name: String): Long =
-        authenticatedUid()?.let { firestoreLibraryRepository.createPlaylist(it, name) }
-            ?: playlistDao.insertPlaylist(PlaylistEntity(name = name))
-
-    /**
-     * Merge target for a synced YouTube playlist: reuses the local playlist that was
-     * created from the same remote id (or adopts a same-named local one) so re-syncing
-     * never duplicates playlists.
-     */
-    suspend fun getOrCreateRemotePlaylist(remoteId: String, name: String): Long {
-        authenticatedUid()?.let {
-            return firestoreLibraryRepository.getOrCreateRemotePlaylist(it, remoteId, name)
+    suspend fun createPlaylist(name: String): Long {
+        if (authenticatedUid() != null) {
+            if (innertubeRepository.isSignedIn) {
+                innertubeRepository.createYtPlaylist(name)
+            }
+            return -1L
         }
+        return playlistDao.insertPlaylist(PlaylistEntity(name = name))
+    }
+
+    suspend fun getOrCreateRemotePlaylist(remoteId: String, name: String): Long {
+        if (authenticatedUid() != null) return -1L
         val matches = playlistDao.findPlaylistsByRemoteId(remoteId)
         if (matches.isNotEmpty()) {
-            // Older builds could already have duplicate remote rows. Keep the
-            // oldest row as the canonical playlist and merge its songs before
-            // removing the extras, so a later sync repairs the library too.
             val canonical = matches.first()
-            matches.drop(1).forEach { duplicate ->
-                playlistDao.getPlaylistSongRefs(duplicate.playlistId).forEach { ref ->
-                    if (!playlistDao.isSongInPlaylist(canonical.playlistId, ref.songUrl)) {
-                        playlistDao.addSongToPlaylist(
-                            ref.copy(
-                                playlistId = canonical.playlistId,
-                                position = playlistDao.getNextPosition(canonical.playlistId)
-                            )
-                        )
-                    }
-                }
-                playlistDao.deletePlaylist(duplicate.playlistId)
-            }
             if (canonical.name != name) playlistDao.renamePlaylist(canonical.playlistId, name)
             return canonical.playlistId
-        }
-        val legacyName = name.removeSuffix(" (YouTube)")
-        (playlistDao.findLocalPlaylistByName(name)
-            ?: playlistDao.findLocalPlaylistByName(legacyName))?.let { adopted ->
-            playlistDao.setRemoteId(adopted.playlistId, remoteId)
-            return adopted.playlistId
         }
         return playlistDao.insertPlaylist(PlaylistEntity(name = name, remoteId = remoteId))
     }
 
-    /** True when the song was newly added (false when it was already in the playlist). */
     suspend fun addSongToPlaylistIfAbsent(playlistId: Long, item: StreamItem): Boolean {
-        authenticatedUid()?.let {
-            return firestoreLibraryRepository.addSongToPlaylistIfAbsent(it, playlistId, item)
-        }
+        if (authenticatedUid() != null) return false
         if (playlistDao.isSongInPlaylist(playlistId, item.url)) return false
         addSongToPlaylist(playlistId, item)
         return true
     }
 
     suspend fun renamePlaylist(playlistId: Long, name: String) {
-        val uid = authenticatedUid()
-        if (uid != null) {
-            firestoreLibraryRepository.renamePlaylist(uid, playlistId, name)
-        } else if (name.isNotBlank()) {
-            playlistDao.renamePlaylist(playlistId, name)
-        }
+        if (authenticatedUid() != null) return
+        if (name.isNotBlank()) playlistDao.renamePlaylist(playlistId, name)
     }
 
     suspend fun addSongToPlaylist(playlistId: Long, item: StreamItem) {
-        authenticatedUid()?.let {
-            firestoreLibraryRepository.addSongToPlaylist(it, playlistId, item)
-            return
-        }
+        if (authenticatedUid() != null) return
         savedSongDao.insertSongIfAbsent(item.toEntity())
         if (playlistDao.isSongInPlaylist(playlistId, item.url)) return
         val nextPosition = playlistDao.getNextPosition(playlistId)
@@ -200,12 +193,8 @@ class LibraryRepository @Inject constructor(
         )
     }
 
-    /** Batch-adds songs into a playlist with minimal DB/network round trips. */
     suspend fun mergeSongsIntoPlaylist(playlistId: Long, items: List<StreamItem>): Int {
-        if (items.isEmpty()) return 0
-        authenticatedUid()?.let {
-            return firestoreLibraryRepository.mergeSongsIntoPlaylist(it, playlistId, items)
-        }
+        if (items.isEmpty() || authenticatedUid() != null) return 0
         var added = 0
         for (item in items) {
             if (addSongToPlaylistIfAbsent(playlistId, item)) added++
@@ -214,15 +203,13 @@ class LibraryRepository @Inject constructor(
     }
 
     suspend fun removeSongFromPlaylist(playlistId: Long, songUrl: String) {
-        authenticatedUid()?.let {
-            firestoreLibraryRepository.removeSongFromPlaylist(it, playlistId, songUrl)
-        } ?: playlistDao.removeSongFromPlaylist(playlistId, songUrl)
+        if (authenticatedUid() != null) return
+        playlistDao.removeSongFromPlaylist(playlistId, songUrl)
     }
 
     suspend fun deletePlaylist(playlistId: Long) {
-        authenticatedUid()?.let {
-            firestoreLibraryRepository.deletePlaylist(it, playlistId)
-        } ?: playlistDao.deletePlaylist(playlistId)
+        if (authenticatedUid() != null) return
+        playlistDao.deletePlaylist(playlistId)
     }
 
     private fun authenticatedUid(): String? =

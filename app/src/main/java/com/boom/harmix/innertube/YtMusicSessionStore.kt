@@ -17,6 +17,7 @@ data class YtMusicSession(
     val clientVersion: String? = null,
     val accountName: String? = null,
     val accountHandle: String? = null,
+    val accountEmail: String? = null,
     val accountAvatarUrl: String? = null
 ) {
     val isSignedIn: Boolean
@@ -52,8 +53,23 @@ class YtMusicSessionStore @Inject constructor(
     private val _session = MutableStateFlow(load())
     val session: StateFlow<YtMusicSession?> = _session.asStateFlow()
 
+    private val _syncHistoryEnabled = MutableStateFlow(prefs.getBoolean(KEY_SYNC_HISTORY, true))
+    val syncHistoryEnabled: StateFlow<Boolean> = _syncHistoryEnabled.asStateFlow()
+
     val current: YtMusicSession?
         get() = _session.value
+
+    fun setSyncHistoryEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SYNC_HISTORY, enabled).apply()
+        _syncHistoryEnabled.value = enabled
+    }
+
+    fun isMigrationMarkedDone(uid: String): Boolean =
+        prefs.getBoolean("${KEY_MIGRATED_PREFIX}$uid", false)
+
+    fun markMigrationDone(uid: String) {
+        prefs.edit().putBoolean("${KEY_MIGRATED_PREFIX}$uid", true).apply()
+    }
 
     fun save(session: YtMusicSession) {
         prefs.edit()
@@ -65,6 +81,7 @@ class YtMusicSessionStore @Inject constructor(
             .putString(KEY_CLIENT_VERSION, session.clientVersion)
             .putString(KEY_ACCOUNT_NAME, session.accountName)
             .putString(KEY_ACCOUNT_HANDLE, session.accountHandle)
+            .putString(KEY_ACCOUNT_EMAIL, session.accountEmail)
             .putString(KEY_ACCOUNT_AVATAR, session.accountAvatarUrl)
             .apply()
         _session.value = session
@@ -83,7 +100,20 @@ class YtMusicSessionStore @Inject constructor(
 
     fun clear() {
         val anonVisitor = anonymousVisitorData()
-        prefs.edit().clear().apply()
+        val syncHistory = _syncHistoryEnabled.value
+        prefs.edit()
+            .remove(KEY_COOKIE)
+            .remove(KEY_VISITOR_DATA)
+            .remove(KEY_DATA_SYNC_ID)
+            .remove(KEY_PAGE_ID)
+            .remove(KEY_AUTH_USER)
+            .remove(KEY_CLIENT_VERSION)
+            .remove(KEY_ACCOUNT_NAME)
+            .remove(KEY_ACCOUNT_HANDLE)
+            .remove(KEY_ACCOUNT_EMAIL)
+            .remove(KEY_ACCOUNT_AVATAR)
+            .putBoolean(KEY_SYNC_HISTORY, syncHistory)
+            .apply()
         if (anonVisitor != null) {
             prefs.edit().putString(KEY_ANON_VISITOR_DATA, anonVisitor).apply()
         }
@@ -101,6 +131,7 @@ class YtMusicSessionStore @Inject constructor(
             clientVersion = prefs.getString(KEY_CLIENT_VERSION, null),
             accountName = prefs.getString(KEY_ACCOUNT_NAME, null),
             accountHandle = prefs.getString(KEY_ACCOUNT_HANDLE, null),
+            accountEmail = prefs.getString(KEY_ACCOUNT_EMAIL, null),
             accountAvatarUrl = prefs.getString(KEY_ACCOUNT_AVATAR, null)
         )
     }
@@ -115,6 +146,9 @@ class YtMusicSessionStore @Inject constructor(
         const val KEY_CLIENT_VERSION = "client_version"
         const val KEY_ACCOUNT_NAME = "account_name"
         const val KEY_ACCOUNT_HANDLE = "account_handle"
+        const val KEY_ACCOUNT_EMAIL = "account_email"
         const val KEY_ACCOUNT_AVATAR = "account_avatar"
+        const val KEY_SYNC_HISTORY = "sync_history_enabled"
+        const val KEY_MIGRATED_PREFIX = "migrated_firestore_"
     }
 }

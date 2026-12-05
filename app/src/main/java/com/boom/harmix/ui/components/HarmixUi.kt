@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +61,9 @@ import com.boom.harmix.ui.theme.Ivory
 import com.boom.harmix.ui.theme.PureBlack
 import com.boom.harmix.ui.theme.Slate
 import com.boom.harmix.ui.theme.SoftGrey
+
+/** Extra bottom clearance provided by MainScreen so scrollable content clears the floating mini-player + bottom bar. */
+val LocalBottomOverlayPadding = staticCompositionLocalOf { 0.dp }
 
 /** Refined Ivory / Soft Grey gradient accent. */
 val AccentBrush: Brush = Brush.linearGradient(listOf(Ivory, SoftGrey))
@@ -88,6 +93,7 @@ fun PageHeader(
     title: String,
     subtitle: String? = null,
     showLogo: Boolean = true,
+    onLogoClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Box(
@@ -98,7 +104,16 @@ fun PageHeader(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             if (showLogo) {
-                HarmixLogo()
+                HarmixLogo(
+                    modifier = if (onLogoClick != null) {
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onLogoClick)
+                            .testTag("header_logo_button")
+                    } else {
+                        Modifier
+                    }
+                )
                 Spacer(Modifier.width(12.dp))
             }
             Column(modifier = Modifier.weight(1f)) {

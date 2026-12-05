@@ -11,6 +11,7 @@ import com.boom.harmix.auth.UserSessionRepository
 import com.boom.harmix.core.NetworkMonitor
 import com.boom.harmix.core.OfflineException
 import com.boom.harmix.data.cloud.ListeningHistoryRepository
+import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.innertube.InnertubeRepository
 import com.boom.harmix.innertube.YtMusicSession
 import com.boom.harmix.sync.YtConsentRequiredException
@@ -28,7 +29,12 @@ import javax.inject.Inject
 sealed class SyncState {
     data object Idle : SyncState()
     data object Syncing : SyncState()
-    data class Done(val playlists: Int, val songs: Int, val likedSongs: Int = 0) : SyncState()
+    data class Done(
+        val playlists: Int,
+        val songs: Int,
+        val likedSongs: Int = 0,
+        val migratedPlaylists: Int = 0
+    ) : SyncState()
     data class Failed(val message: String, val offline: Boolean) : SyncState()
     /** Google asked for extra consent — the screen must launch this intent. */
     data class NeedsConsent(val intent: Intent) : SyncState()
@@ -86,13 +92,32 @@ class AccountViewModel @Inject constructor(
         viewModelScope.launch {
             _syncState.value = SyncState.Syncing
             try {
-                innertubeRepository.verifyAndSaveSession(session)
+                val verified = innertubeRepository.verifyAndSaveSession(session)
+
+                // Enforce same-Gmail matching when Google returns an email in account_menu
+                val expectedEmail = mainAccount.value?.email?.trim()?.takeIf { it.contains("@") }
+                val actualEmail = verified.accountEmail?.trim()?.takeIf { it.contains("@") }
+                if (expectedEmail != null && actualEmail != null && !expectedEmail.equals(actualEmail, ignoreCase = true)) {
+                    AppLogger.w("HarmixSync", "YT Music email mismatch: expected=$expectedEmail, got=$actualEmail")
+                    innertubeRepository.signOut()
+                    _syncState.value = SyncState.Failed(
+                        message = "Please connect YouTube Music with your Harmix Gmail ($expectedEmail). Signed-in account was $actualEmail.",
+                        offline = false
+                    )
+                    return@launch
+                }
+
                 val summary = withTimeout(45_000) { ytSync.syncPlaylists() }
-                _syncState.value = SyncState.Done(summary.playlists, summary.songs, summary.likedSongs)
+                _syncState.value = SyncState.Done(
+                    playlists = summary.playlists,
+                    songs = summary.songs,
+                    likedSongs = summary.likedSongs,
+                    migratedPlaylists = summary.migratedPlaylists
+                )
             } catch (e: OfflineException) {
                 _syncState.value = SyncState.Failed(e.message ?: "You're offline.", offline = true)
             } catch (e: Exception) {
-                android.util.Log.e("HarmixSync", "YouTube Music connect/sync failed", e)
+                AppLogger.e("HarmixSync", "YouTube Music connect/sync failed", e)
                 _syncState.value = SyncState.Failed(
                     e.message ?: "YouTube Music sync failed.",
                     offline = false
@@ -121,22 +146,26 @@ class AccountViewModel @Inject constructor(
             _syncState.value = SyncState.Syncing
             _syncState.value = try {
                 val summary = withTimeout(45_000) { ytSync.syncPlaylists() }
-                SyncState.Done(summary.playlists, summary.songs, summary.likedSongs)
+                SyncState.Done(
+                    playlists = summary.playlists,
+                    songs = summary.songs,
+                    likedSongs = summary.likedSongs,
+                    migratedPlaylists = summary.migratedPlaylists
+                )
             } catch (e: YtConsentRequiredException) {
                 SyncState.NeedsConsent(e.intent)
             } catch (e: TimeoutCancellationException) {
-                android.util.Log.e("HarmixSync", "YouTube sync timed out", e)
+                AppLogger.e("HarmixSync", "YouTube sync timed out", e)
                 SyncState.Failed("Timed out after 45s. Check your connection and try again.", offline = false)
             } catch (e: OfflineException) {
                 SyncState.Failed(e.message ?: "You're offline.", offline = true)
             } catch (e: Exception) {
-                android.util.Log.e("HarmixSync", "YouTube sync failed", e)
+                AppLogger.e("HarmixSync", "YouTube sync failed", e)
                 SyncState.Failed(e.message ?: "Sync failed (${e::class.java.simpleName}).", offline = false)
             }
         }
     }
 
-    /** Called after the user finishes the Google consent screen. */
     fun onConsentResult(granted: Boolean) {
         if (granted) syncNow()
         else _syncState.value = SyncState.Failed("Permission denied for YouTube access.", offline = false)

@@ -27,6 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.NorthWest
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,16 +57,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.ArtistSearchHit
 import com.boom.harmix.innertube.ExploreMoodCard
+import com.boom.harmix.innertube.SearchSuggestionItem
+import com.boom.harmix.innertube.YtLinkTarget
 import com.boom.harmix.innertube.YtMusicPlaylistCard
 import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.EmptyState
 import com.boom.harmix.ui.components.ErrorRetryPanel
+import com.boom.harmix.ui.components.LocalBottomOverlayPadding
 import com.boom.harmix.ui.components.PageHeader
 import com.boom.harmix.ui.components.TrackRow
 import com.boom.harmix.ui.theme.Bone
@@ -101,11 +109,51 @@ fun SearchScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
     val searchHistory by viewModel.history.collectAsStateWithLifecycle()
+    val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+    val remoteRecentSearches by viewModel.remoteRecentSearches.collectAsStateWithLifecycle()
+    val detectedLink by viewModel.detectedLink.collectAsStateWithLifecycle()
+    val isResolvingLink by viewModel.isResolvingLink.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     var optionsSheetTarget by remember { mutableStateOf<StreamItem?>(null) }
 
+    val mergedRecentSearches = remember(remoteRecentSearches, searchHistory) {
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<String>()
+        remoteRecentSearches.forEach {
+            val key = it.query.trim().lowercase()
+            if (key.isNotEmpty() && seen.add(key)) result += it.query.trim()
+        }
+        searchHistory.forEach {
+            val key = it.trim().lowercase()
+            if (key.isNotEmpty() && seen.add(key)) result += it.trim()
+        }
+        result.take(10)
+    }
+
+    fun openDetectedLink(link: YtLinkTarget) {
+        focusManager.clearFocus()
+        when (link) {
+            is YtLinkTarget.Track -> {
+                viewModel.resolveTrackLink(link.videoId) { resolved ->
+                    onItemClick(resolved)
+                    viewModel.clearQuery()
+                }
+            }
+            is YtLinkTarget.Playlist -> {
+                val browseId = if (link.playlistId.startsWith("VL")) link.playlistId else "VL${link.playlistId}"
+                viewModel.clearQuery()
+                onOpenRemotePlaylist(browseId, "YouTube Playlist", null)
+            }
+            is YtLinkTarget.Artist -> {
+                viewModel.clearQuery()
+                onOpenArtist(ArtistUi(name = "Artist", browseId = link.channelId))
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        PageHeader(title = "Search", subtitle = "Find any song, artist, playlist or vibe")
+        PageHeader(title = "Search", subtitle = "Find songs, artists, mixes or paste a YouTube link")
 
         OutlinedTextField(
             value = query,
@@ -117,12 +165,12 @@ fun SearchScreen(
                 .background(GlassFill)
                 .border(1.dp, GlassBorder, CircleShape)
                 .testTag("search_input_field"),
-            placeholder = { Text("Search songs, artists, mixes...", color = Sand) },
+            placeholder = { Text("Search or paste YouTube / YT Music link...", color = Sand) },
             leadingIcon = {
                 Icon(
-                    imageVector = Icons.Filled.Search,
+                    imageVector = if (detectedLink != null) Icons.Filled.Link else Icons.Filled.Search,
                     contentDescription = "Search",
-                    tint = Sand
+                    tint = if (detectedLink != null) Ivory else Sand
                 )
             },
             trailingIcon = {
@@ -150,8 +198,13 @@ fun SearchScreen(
             ),
             keyboardActions = KeyboardActions(
                 onSearch = {
-                    focusManager.clearFocus()
-                    viewModel.runSearch()
+                    val link = detectedLink
+                    if (link != null) {
+                        openDetectedLink(link)
+                    } else {
+                        focusManager.clearFocus()
+                        viewModel.runSearch()
+                    }
                 }
             ),
             colors = OutlinedTextFieldDefaults.colors(
@@ -165,15 +218,55 @@ fun SearchScreen(
             )
         )
 
+        // Detected YouTube / YouTube Music URL quick-open banner
+        detectedLink?.let { link ->
+            Spacer(Modifier.height(10.dp))
+            DetectedLinkActionCard(
+                link = link,
+                isResolving = isResolvingLink,
+                onClick = { openDetectedLink(link) }
+            )
+        }
+
+        // Live autocomplete & synced YouTube Music history suggestions
+        if (suggestions.isNotEmpty() && query.isNotBlank() && detectedLink == null) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(GlassCardBrush)
+                    .border(BorderStroke(1.dp, GlassSpecularBorder), RoundedCornerShape(20.dp))
+                    .padding(vertical = 4.dp)
+                    .testTag("search_suggestions_panel")
+            ) {
+                suggestions.forEach { suggestion ->
+                    SearchSuggestionRow(
+                        item = suggestion,
+                        onSelect = {
+                            focusManager.clearFocus()
+                            viewModel.runSearch(suggestion.query)
+                        },
+                        onFill = { viewModel.onQueryChanged(suggestion.query) },
+                        onRemove = if (suggestion.isHistory) {
+                            { viewModel.removeSuggestionHistory(suggestion) }
+                        } else null
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
 
         when (val state = uiState) {
             is SearchUiState.Idle -> {
                 ExploreUnderSearchContent(
                     exploreState = exploreState,
-                    searchHistory = searchHistory,
+                    searchHistory = mergedRecentSearches,
                     isGuest = isGuest,
                     likedUrls = likedUrls,
+                    bottomPadding = bottomOverlayPadding + 24.dp,
                     onSelectHistory = { term ->
                         focusManager.clearFocus()
                         viewModel.selectHistory(term)
@@ -222,7 +315,7 @@ fun SearchScreen(
                     EmptyState(title = "No results", detail = "Try a different spelling or artist name.")
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(bottom = 28.dp)
+                        contentPadding = PaddingValues(bottom = bottomOverlayPadding + 24.dp)
                     ) {
                         if (state.artists.isNotEmpty()) {
                             item {
@@ -317,11 +410,143 @@ fun SearchScreen(
 }
 
 @Composable
+private fun DetectedLinkActionCard(
+    link: YtLinkTarget,
+    isResolving: Boolean,
+    onClick: () -> Unit
+) {
+    val (title, subtitle, icon) = when (link) {
+        is YtLinkTarget.Track -> Triple(
+            "Play YouTube Song in Harmix",
+            "Video ID: ${link.videoId}",
+            Icons.Filled.PlayArrow
+        )
+        is YtLinkTarget.Playlist -> Triple(
+            "Open YouTube Playlist in Harmix",
+            "Browse & stream tracks directly",
+            Icons.Filled.LibraryMusic
+        )
+        is YtLinkTarget.Artist -> Triple(
+            "Open Artist Channel in Harmix",
+            "View top songs & subscribe",
+            Icons.Filled.Person
+        )
+    }
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .clip(shape)
+            .background(GlassCardBrush)
+            .border(BorderStroke(1.dp, Ivory.copy(alpha = 0.35f)), shape)
+            .clickable(enabled = !isResolving, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag("search_detected_link_card"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Ivory),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isResolving) {
+                CircularProgressIndicator(
+                    color = PureBlack,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else {
+                Icon(icon, contentDescription = null, tint = PureBlack, modifier = Modifier.size(20.dp))
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Ivory,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                color = SoftGrey,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchSuggestionRow(
+    item: SearchSuggestionItem,
+    onSelect: () -> Unit,
+    onFill: () -> Unit,
+    onRemove: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onSelect)
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (item.isHistory) Icons.Filled.History else Icons.Filled.Search,
+            contentDescription = null,
+            tint = if (item.isHistory) Ivory else SoftGrey,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = item.query,
+            color = Bone,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (onRemove != null) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Remove from history",
+                    tint = SoftGrey,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else {
+            IconButton(
+                onClick = onFill,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.NorthWest,
+                    contentDescription = "Insert suggestion",
+                    tint = SoftGrey,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExploreUnderSearchContent(
     exploreState: ExploreUiState,
     searchHistory: List<String>,
     isGuest: Boolean,
     likedUrls: Set<String>,
+    bottomPadding: Dp,
     onSelectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
@@ -335,7 +560,7 @@ private fun ExploreUnderSearchContent(
     val feed = exploreState.feed
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 32.dp)
+        contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
         // Compact recent searches strip above Explore (if any exist)
         if (searchHistory.isNotEmpty()) {

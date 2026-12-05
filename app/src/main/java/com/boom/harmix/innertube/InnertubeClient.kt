@@ -1,17 +1,23 @@
 package com.boom.harmix.innertube
 
-import android.util.Log
 import com.boom.harmix.core.NetworkMonitor
+import com.boom.harmix.diagnostics.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,6 +25,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -27,10 +34,10 @@ import javax.inject.Singleton
 /**
  * Pure Kotlin YouTube Music InnerTube (`WEB_REMIX`) API client.
  *
- * Works both anonymously (for Artist pages, exact artist search, track links,
- * and lyrics) and authenticated via YouTube Music WebView cookies signed with
- * `SAPISIDHASH` (unlocking real YT Music Liked Songs `VLLM`, saved playlists,
- * subscribed artists, and `FEmusic_mixed_for_you`).
+ * Supports both read endpoints (library, search, suggestions, artist pages, radio,
+ * Explore, lyrics, history) and full 2-way write endpoints (like/unlike, playlist
+ * create/edit/rename/delete, artist subscribe/unsubscribe, search history delete,
+ * and playback history reporting).
  */
 @Singleton
 class InnertubeClient @Inject constructor(
@@ -71,7 +78,7 @@ class InnertubeClient @Inject constructor(
 
         val loggedIn = CONFIG_LOGGED_IN.find(html)?.groupValues?.get(1) == "true"
         if (!loggedIn) {
-            Log.w(TAG, "music.youtube.com served signed-out shell")
+            AppLogger.w(TAG, "music.youtube.com served signed-out shell")
             return@withContext null
         }
 
@@ -123,6 +130,20 @@ class InnertubeClient @Inject constructor(
         filter.params?.let { put("params", it) }
     }
 
+    suspend fun getSearchSuggestions(
+        input: String,
+        useAuth: Boolean = isSignedIn
+    ): JsonObject = postMusic("music/get_search_suggestions", useAuth = useAuth) {
+        put("input", input)
+    }
+
+    suspend fun sendFeedback(feedbackTokens: List<String>): JsonObject =
+        postMusic("feedback", useAuth = true) {
+            putJsonArray("feedbackTokens") {
+                feedbackTokens.forEach { add(it) }
+            }
+        }
+
     suspend fun next(
         videoId: String,
         playlistId: String? = null,
@@ -139,6 +160,152 @@ class InnertubeClient @Inject constructor(
     ): JsonObject = postMusic("next", useAuth = useAuth) {
         put("playlistId", playlistId)
         put("isAudioOnly", true)
+    }
+
+    // ---- 2-Way YouTube Music Write Endpoints ----
+
+    suspend fun likeVideo(videoId: String): JsonObject = postMusic("like/like", useAuth = true) {
+        putJsonObject("target") {
+            put("videoId", videoId)
+        }
+    }
+
+    suspend fun removeLikeVideo(videoId: String): JsonObject =
+        postMusic("like/removelike", useAuth = true) {
+            putJsonObject("target") {
+                put("videoId", videoId)
+            }
+        }
+
+    suspend fun createPlaylist(
+        title: String,
+        videoIds: List<String> = emptyList(),
+        privacyStatus: String = "PRIVATE"
+    ): String {
+        val resp = postMusic("playlist/create", useAuth = true) {
+            put("title", title)
+            put("privacyStatus", privacyStatus)
+            if (videoIds.isNotEmpty()) {
+                putJsonArray("videoIds") {
+                    videoIds.distinct().forEach { add(it) }
+                }
+            }
+        }
+        return resp["playlistId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("YouTube Music did not return a playlistId.")
+    }
+
+    suspend fun addVideosToPlaylist(playlistId: String, videoIds: List<String>): JsonObject {
+        val cleanId = playlistId.removePrefix("VL")
+        return postMusic("browse/edit_playlist", useAuth = true) {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                videoIds.distinct().forEach { vid ->
+                    addJsonObject {
+                        put("action", "ACTION_ADD_VIDEO")
+                        put("addedVideoId", vid)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun removeVideoFromPlaylist(
+        playlistId: String,
+        videoId: String,
+        setVideoId: String
+    ): JsonObject {
+        val cleanId = playlistId.removePrefix("VL")
+        return postMusic("browse/edit_playlist", useAuth = true) {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                addJsonObject {
+                    put("action", "ACTION_REMOVE_VIDEO")
+                    put("removedVideoId", videoId)
+                    put("setVideoId", setVideoId)
+                }
+            }
+        }
+    }
+
+    suspend fun renamePlaylist(playlistId: String, newTitle: String): JsonObject {
+        val cleanId = playlistId.removePrefix("VL")
+        return postMusic("browse/edit_playlist", useAuth = true) {
+            put("playlistId", cleanId)
+            putJsonArray("actions") {
+                addJsonObject {
+                    put("action", "ACTION_SET_PLAYLIST_NAME")
+                    put("playlistName", newTitle)
+                }
+            }
+        }
+    }
+
+    suspend fun deletePlaylist(playlistId: String): JsonObject {
+        val cleanId = playlistId.removePrefix("VL")
+        return postMusic("playlist/delete", useAuth = true) {
+            put("playlistId", cleanId)
+        }
+    }
+
+    suspend fun subscribeChannel(channelId: String): JsonObject =
+        postMusic("subscription/subscribe", useAuth = true) {
+            putJsonArray("channelIds") { add(channelId) }
+        }
+
+    suspend fun unsubscribeChannel(channelId: String): JsonObject =
+        postMusic("subscription/unsubscribe", useAuth = true) {
+            putJsonArray("channelIds") { add(channelId) }
+        }
+
+    /**
+     * Reports playback start to YouTube Music's `videostatsPlaybackUrl` so played tracks
+     * sync into the user's real YouTube Music Listening History (`FEmusic_history`).
+     */
+    suspend fun reportPlaybackHistory(videoId: String) = withContext(Dispatchers.IO) {
+        val session = sessionStore.current?.takeIf { it.isSignedIn } ?: return@withContext
+        val playerResp = runCatching {
+            postMusic("player", useAuth = true) {
+                put("videoId", videoId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }
+        }.getOrNull() ?: return@withContext
+
+        val baseUrl = playerResp["playbackTracking"]?.jsonObject
+            ?.get("videostatsPlaybackUrl")?.jsonObject
+            ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: return@withContext
+
+        val cpn = randomCpn()
+        val clientVersion = session.clientVersion ?: DEFAULT_WEB_REMIX_VERSION
+        val trackingUrl = baseUrl.toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("ver", "2")
+            ?.addQueryParameter("c", "WEB_REMIX")
+            ?.addQueryParameter("cver", clientVersion)
+            ?.addQueryParameter("cpn", cpn)
+            ?.build()
+            ?: return@withContext
+
+        val reqBuilder = Request.Builder()
+            .url(trackingUrl)
+            .get()
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Origin", MUSIC_ORIGIN)
+            .header("Referer", "$MUSIC_ORIGIN/")
+            .header("Cookie", session.cookie)
+            .header("X-Goog-AuthUser", session.authUser)
+
+        buildAuthHeader(session.cookie)?.let { reqBuilder.header("Authorization", it) }
+
+        runCatching {
+            http.newCall(reqBuilder.build()).execute().use { resp ->
+                AppLogger.d(TAG, "Reported YT Music playback history for $videoId (HTTP ${resp.code})")
+            }
+        }.onFailure {
+            AppLogger.w(TAG, "Failed reporting YT Music playback history for $videoId", it)
+        }
     }
 
     private suspend fun postMusic(
@@ -158,9 +325,8 @@ class InnertubeClient @Inject constructor(
                 buildBody = buildBody
             )
         } catch (e: InnerTubeHttpException) {
-            // If Google returns 500/400 when a delegated pageId was attached, retry cleanly without page scoping.
             if (session != null && !session.pageId.isNullOrBlank() && (e.code == 500 || e.code == 400)) {
-                Log.w(TAG, "InnerTube $endpoint HTTP ${e.code} with pageId; retrying without delegation")
+                AppLogger.w(TAG, "InnerTube $endpoint HTTP ${e.code} with pageId; retrying without delegation")
                 executePostMusic(
                     endpoint = endpoint,
                     queryParams = queryParams,
@@ -186,8 +352,6 @@ class InnertubeClient @Inject constructor(
         val locale = Locale.getDefault()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.ifBlank { "US" }
-        // Only send onBehalfOfUser / X-Goog-PageId when a real Brand Account DELEGATED_SESSION_ID exists.
-        // Passing a personal account's DATASYNC_ID in onBehalfOfUser causes YouTube InnerTube HTTP 500 backendError.
         val delegatedPageId = if (includeDelegatedPage) session?.pageId?.takeIf { it.isNotBlank() } else null
 
         val payload = buildJsonObject {
@@ -248,6 +412,7 @@ class InnertubeClient @Inject constructor(
             http.newCall(reqBuilder.build()).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    AppLogger.e(TAG, "InnerTube $endpoint HTTP ${response.code}: ${raw.take(180)}")
                     throw InnerTubeHttpException(
                         code = response.code,
                         message = "InnerTube $endpoint HTTP ${response.code}: ${raw.take(200)}"
@@ -275,12 +440,11 @@ class InnertubeClient @Inject constructor(
             try {
                 return block()
             } catch (e: InnerTubeHttpException) {
-                // Don't waste retries on HTTP status responses
                 throw e
             } catch (e: SocketTimeoutException) {
                 throw e
             } catch (e: IOException) {
-                Log.d(TAG, "InnerTube retry after IOException: ${e.message}")
+                AppLogger.d(TAG, "InnerTube retry after IOException: ${e.message}")
             }
             delay(backoffMs)
             backoffMs *= 2
@@ -315,6 +479,12 @@ class InnertubeClient @Inject constructor(
         MessageDigest.getInstance("SHA-1")
             .digest(input.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+
+    private fun randomCpn(): String {
+        val chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+        val rnd = SecureRandom()
+        return CharArray(16) { chars[rnd.nextInt(chars.length)] }.concatToString()
+    }
 
     private fun acceptLanguageHeader(): String {
         val locale = Locale.getDefault()

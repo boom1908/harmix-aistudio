@@ -19,8 +19,10 @@ android {
     applicationId = "com.boom.harmix"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull() ?: 1
+    val ciVersionName = (project.findProperty("appVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "0.1.0"
+    versionCode = ciVersionCode
+    versionName = ciVersionName
 
     ndk {
       abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64")

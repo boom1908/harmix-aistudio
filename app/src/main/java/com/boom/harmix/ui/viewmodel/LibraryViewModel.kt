@@ -3,9 +3,8 @@ package com.boom.harmix.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.boom.harmix.core.OfflineException
-import com.boom.harmix.data.local.LibraryRepository
-import com.boom.harmix.data.local.PlaylistUi
 import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.innertube.ArtistSearchHit
 import com.boom.harmix.innertube.InnertubeRepository
 import com.boom.harmix.innertube.YtMusicPlaylistCard
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,18 +20,8 @@ import javax.inject.Inject
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
-    private val libraryRepository: LibraryRepository,
     private val innertubeRepository: InnertubeRepository
 ) : ViewModel() {
-
-    val savedSongs: StateFlow<List<StreamItem>> = libraryRepository.getSavedSongs()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val likedSongs: StateFlow<List<StreamItem>> = libraryRepository.getLikedSongs()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val playlists: StateFlow<List<PlaylistUi>> = libraryRepository.getPlaylists()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val isYtMusicConnected: StateFlow<Boolean> = innertubeRepository.sessionFlow
         .map { it?.isSignedIn == true }
@@ -42,7 +31,7 @@ class LibraryViewModel @Inject constructor(
         .map { snapshot -> snapshot?.playlists.orEmpty().map { it.toModel() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val ytMusicLikedPreview: StateFlow<List<StreamItem>> = innertubeRepository.cachedLibraryFlow
+    val ytMusicLikedSongs: StateFlow<List<StreamItem>> = innertubeRepository.cachedLibraryFlow
         .map { snapshot -> snapshot?.likedPreview.orEmpty().map { it.toStreamItem() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -50,8 +39,15 @@ class LibraryViewModel @Inject constructor(
         .map { snapshot -> snapshot?.likedTotalHint ?: 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val subscribedArtists: StateFlow<List<ArtistSearchHit>> = innertubeRepository.cachedLibraryFlow
+        .map { snapshot -> snapshot?.subscribedArtists.orEmpty().map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _isRefreshingYtMusic = MutableStateFlow(false)
     val isRefreshingYtMusic: StateFlow<Boolean> = _isRefreshingYtMusic.asStateFlow()
+
+    private val _isCreatingPlaylist = MutableStateFlow(false)
+    val isCreatingPlaylist: StateFlow<Boolean> = _isCreatingPlaylist.asStateFlow()
 
     private val _ytMusicError = MutableStateFlow<String?>(null)
     val ytMusicError: StateFlow<String?> = _ytMusicError.asStateFlow()
@@ -83,24 +79,23 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun createPlaylist(name: String) {
-        if (name.isBlank()) return
-        viewModelScope.launch { libraryRepository.createPlaylist(name) }
-    }
-
-    fun removeSong(item: StreamItem) {
-        viewModelScope.launch { libraryRepository.removeSong(item) }
-    }
-
-    fun removeSongFromPlaylist(playlistId: Long, songUrl: String) {
-        viewModelScope.launch { libraryRepository.removeSongFromPlaylist(playlistId, songUrl) }
-    }
-
-    fun renamePlaylist(playlistId: Long, name: String) {
-        viewModelScope.launch { libraryRepository.renamePlaylist(playlistId, name) }
-    }
-
-    fun deletePlaylist(playlistId: Long) {
-        viewModelScope.launch { libraryRepository.deletePlaylist(playlistId) }
+    fun createYtMusicPlaylist(name: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val clean = name.trim()
+        if (clean.isBlank() || _isCreatingPlaylist.value) return
+        if (!innertubeRepository.isSignedIn) {
+            onResult(false, "Connect YouTube Music first to create playlists.")
+            return
+        }
+        viewModelScope.launch {
+            _isCreatingPlaylist.value = true
+            try {
+                innertubeRepository.createYtPlaylist(clean)
+                onResult(true, "Created '$clean' on YouTube Music")
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Couldn't create playlist.")
+            } finally {
+                _isCreatingPlaylist.value = false
+            }
+        }
     }
 }

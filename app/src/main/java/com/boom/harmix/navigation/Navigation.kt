@@ -10,6 +10,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -26,11 +28,14 @@ import com.boom.harmix.ui.screens.GuestLockedScreen
 import com.boom.harmix.ui.screens.HomeScreen
 import com.boom.harmix.ui.screens.LibraryScreen
 import com.boom.harmix.ui.screens.ListeningHistoryScreen
+import com.boom.harmix.ui.screens.LogViewerScreen
 import com.boom.harmix.ui.screens.PlaylistDetailScreen
+import com.boom.harmix.ui.screens.RemotePlaylistScreen
 import com.boom.harmix.ui.screens.SearchScreen
 import com.boom.harmix.ui.screens.SettingsScreen
 import com.boom.harmix.ui.screens.YtMusicLoginScreen
 import com.boom.harmix.ui.viewmodel.AccountViewModel
+import com.boom.harmix.ui.viewmodel.ArtistUi
 
 sealed class HarmixDestination(val route: String, val label: String, val icon: ImageVector) {
     data object Home : HarmixDestination("home", "Home", Icons.Filled.Home)
@@ -68,10 +73,34 @@ fun HarmixNavHost(
     onToggleLike: (StreamItem) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenListeningHistory: () -> Unit,
-    onOpenYtMusicLogin: () -> Unit = {},
+    onOpenYtMusicLogin: (clearCookies: Boolean) -> Unit = {},
     metadataRepository: com.boom.harmix.metadata.MetadataRepository? = null,
     modifier: Modifier = Modifier
 ) {
+    fun navigateToArtist(artist: ArtistUi) {
+        val route = buildString {
+            append("artist?name=${Uri.encode(artist.name)}")
+            if (!artist.browseId.isNullOrBlank()) {
+                append("&browseId=${Uri.encode(artist.browseId)}")
+            }
+            if (!artist.seedVideoId.isNullOrBlank()) {
+                append("&seedVideoId=${Uri.encode(artist.seedVideoId)}")
+            }
+            if (!artist.avatarUrl.isNullOrBlank()) {
+                append("&avatarUrl=${Uri.encode(artist.avatarUrl)}")
+            }
+        }
+        navController.navigate(route)
+    }
+
+    fun navigateToRemotePlaylist(browseId: String, title: String, thumb: String?) {
+        val route = buildString {
+            append("ytplaylist?browseId=${Uri.encode(browseId)}&title=${Uri.encode(title)}")
+            if (!thumb.isNullOrBlank()) append("&thumb=${Uri.encode(thumb)}")
+        }
+        navController.navigate(route)
+    }
+
     NavHost(
         navController = navController,
         startDestination = HarmixDestination.Home.route,
@@ -93,24 +122,16 @@ fun HarmixNavHost(
                 likedUrls = likedUrls,
                 onToggleLike = onToggleLike,
                 onOpenPlaylist = { playlistId ->
-                    if (playlistId > 0) navController.navigate("playlist/$playlistId")
-                    else navController.navigate(HarmixDestination.Library.route)
-                },
-                onOpenArtist = { artist ->
-                    val route = buildString {
-                        append("artist?name=${Uri.encode(artist.name)}")
-                        if (!artist.browseId.isNullOrBlank()) {
-                            append("&browseId=${Uri.encode(artist.browseId)}")
-                        }
-                        if (!artist.seedVideoId.isNullOrBlank()) {
-                            append("&seedVideoId=${Uri.encode(artist.seedVideoId)}")
-                        }
-                        if (!artist.avatarUrl.isNullOrBlank()) {
-                            append("&avatarUrl=${Uri.encode(artist.avatarUrl)}")
-                        }
+                    if (playlistId > 0) {
+                        navController.navigate("playlist/$playlistId")
+                    } else {
+                        // Open Liked Music directly without stacking the Library tab onto Home's backstack
+                        navigateToRemotePlaylist("VLLM", "Liked Music", null)
                     }
-                    navController.navigate(route)
-                }
+                },
+                onOpenRemotePlaylist = ::navigateToRemotePlaylist,
+                onOpenArtist = ::navigateToArtist,
+                onOpenDiagnostics = { navController.navigate("diagnostics-logs") }
             )
         }
         composable(HarmixDestination.Search.route) {
@@ -123,44 +144,23 @@ fun HarmixNavHost(
                 onAddToPlaylistRequest = onAddToPlaylistRequest,
                 likedUrls = likedUrls,
                 onToggleLike = onToggleLike,
-                onOpenArtist = { artist ->
-                    val route = buildString {
-                        append("artist?name=${Uri.encode(artist.name)}")
-                        if (!artist.browseId.isNullOrBlank()) {
-                            append("&browseId=${Uri.encode(artist.browseId)}")
-                        }
-                        if (!artist.seedVideoId.isNullOrBlank()) {
-                            append("&seedVideoId=${Uri.encode(artist.seedVideoId)}")
-                        }
-                        if (!artist.avatarUrl.isNullOrBlank()) {
-                            append("&avatarUrl=${Uri.encode(artist.avatarUrl)}")
-                        }
-                    }
-                    navController.navigate(route)
-                },
-                onOpenRemotePlaylist = { browseId, title, thumb ->
-                    val route = buildString {
-                        append("ytplaylist?browseId=${Uri.encode(browseId)}&title=${Uri.encode(title)}")
-                        if (!thumb.isNullOrBlank()) append("&thumb=${Uri.encode(thumb)}")
-                    }
-                    navController.navigate(route)
-                }
+                onOpenArtist = ::navigateToArtist,
+                onOpenRemotePlaylist = ::navigateToRemotePlaylist
             )
         }
         composable(HarmixDestination.Library.route) {
             if (isGuest) GuestLockedScreen()
             else {
                 LibraryScreen(
+                    likedUrls = likedUrls,
+                    onToggleLike = onToggleLike,
                     onPlayQueue = onPlayQueue,
-                    onOpenPlaylist = { playlistId -> navController.navigate("playlist/$playlistId") },
-                    onOpenRemotePlaylist = { browseId, title, thumb ->
-                        val route = buildString {
-                            append("ytplaylist?browseId=${Uri.encode(browseId)}&title=${Uri.encode(title)}")
-                            if (!thumb.isNullOrBlank()) append("&thumb=${Uri.encode(thumb)}")
-                        }
-                        navController.navigate(route)
-                    },
-                    onOpenYtMusicLogin = onOpenYtMusicLogin
+                    onPlayNext = onPlayNext,
+                    onAddToQueue = onAddToQueue,
+                    onAddToPlaylistRequest = onAddToPlaylistRequest,
+                    onOpenRemotePlaylist = ::navigateToRemotePlaylist,
+                    onOpenArtist = ::navigateToArtist,
+                    onOpenYtMusicLogin = { onOpenYtMusicLogin(false) }
                 )
             }
         }
@@ -177,7 +177,7 @@ fun HarmixNavHost(
             val title = args?.getString("title").orEmpty()
             val thumb = args?.getString("thumb")?.takeIf { it.isNotBlank() }
 
-            com.boom.harmix.ui.screens.RemotePlaylistScreen(
+            RemotePlaylistScreen(
                 browseId = browseId,
                 initialTitle = title,
                 initialThumb = thumb,
@@ -241,15 +241,23 @@ fun HarmixNavHost(
                 onOpenYtMusicLogin = onOpenYtMusicLogin
             )
         }
-        composable("ytmusic-login") { backStackEntry ->
-            // Scope AccountViewModel to the Account destination backstack entry so sync status
-            // updates live on AccountScreen the instant the user confirms YouTube Music login.
+        composable(
+            route = "ytmusic-login?clearCookies={clearCookies}",
+            arguments = listOf(
+                navArgument("clearCookies") { type = NavType.BoolType; defaultValue = false }
+            )
+        ) { backStackEntry ->
+            val clearCookies = backStackEntry.arguments?.getBoolean("clearCookies") ?: false
             val parentEntry = remember(backStackEntry) {
                 runCatching { navController.getBackStackEntry(HarmixDestination.Account.route) }
                     .getOrDefault(backStackEntry)
             }
             val accountViewModel: AccountViewModel = hiltViewModel(parentEntry)
+            val mainAccount by accountViewModel.mainAccount.collectAsState()
+
             YtMusicLoginScreen(
+                expectedEmail = mainAccount?.email,
+                clearCookiesOnStart = clearCookies,
                 onCaptured = { session ->
                     accountViewModel.onYtMusicSessionCaptured(session)
                     navController.popBackStack()
@@ -271,6 +279,9 @@ fun HarmixNavHost(
         composable("settings") {
             if (isGuest) GuestLockedScreen()
             else SettingsScreen(onBack = { navController.popBackStack() })
+        }
+        composable("diagnostics-logs") {
+            LogViewerScreen(onBack = { navController.popBackStack() })
         }
     }
 }

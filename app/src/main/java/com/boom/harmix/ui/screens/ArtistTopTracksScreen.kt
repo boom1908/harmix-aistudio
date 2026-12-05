@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
@@ -51,6 +53,7 @@ import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.ErrorRetryPanel
 import com.boom.harmix.ui.components.GhostPillButton
 import com.boom.harmix.ui.components.GoldPillButton
+import com.boom.harmix.ui.components.LocalBottomOverlayPadding
 import com.boom.harmix.ui.components.PlaylistShareDialog
 import com.boom.harmix.ui.components.TrackRow
 import com.boom.harmix.ui.theme.Charcoal
@@ -79,8 +82,10 @@ fun ArtistTopTracksScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val isTogglingSub by viewModel.isTogglingSub.collectAsStateWithLifecycle()
     var showShare by remember { mutableStateOf(false) }
     var optionsTarget by remember { mutableStateOf<StreamItem?>(null) }
 
@@ -145,12 +150,8 @@ fun ArtistTopTracksScreen(
                             viewModel.saveArtistPlaylist(
                                 playlistName = "$resolvedName · Top Tracks",
                                 songs = currentSongs
-                            ) {
-                                Toast.makeText(
-                                    context,
-                                    "Saved '$resolvedName · Top Tracks' to Library!",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                            ) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
                         modifier = Modifier.testTag("artist_save_playlist_button")
@@ -204,10 +205,15 @@ fun ArtistTopTracksScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = bottomOverlayPadding + 24.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Artist Hero Avatar + Title + Clean 2-Pill Action Row (zero text wrapping)
+                        // Artist Hero Avatar + Title + Subscribe + Play/Shuffle
                         item {
                             Column(
                                 modifier = Modifier
@@ -250,7 +256,35 @@ fun ArtistTopTracksScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Sand
                                 )
-                                Spacer(Modifier.height(16.dp))
+
+                                if (!isGuest && state.browseId?.startsWith("UC") == true && viewModel.isYtMusicSignedIn) {
+                                    Spacer(Modifier.height(12.dp))
+                                    if (state.isSubscribed) {
+                                        GhostPillButton(
+                                            text = if (isTogglingSub) "Updating..." else "Subscribed",
+                                            icon = Icons.Filled.Check,
+                                            modifier = Modifier.testTag("artist_subscribe_button"),
+                                            onClick = {
+                                                viewModel.toggleSubscribe { _, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        )
+                                    } else {
+                                        GoldPillButton(
+                                            text = if (isTogglingSub) "Updating..." else "Subscribe",
+                                            icon = Icons.Filled.PersonAdd,
+                                            modifier = Modifier.testTag("artist_subscribe_button"),
+                                            onClick = {
+                                                viewModel.toggleSubscribe { _, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(14.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)

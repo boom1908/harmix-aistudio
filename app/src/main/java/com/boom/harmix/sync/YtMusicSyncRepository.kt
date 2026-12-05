@@ -1,167 +1,122 @@
 package com.boom.harmix.sync
 
-import android.util.Log
-import com.boom.harmix.auth.GoogleAccountsRepository
-import com.boom.harmix.auth.YtTokenResult
+import com.boom.harmix.auth.UserSession
+import com.boom.harmix.auth.UserSessionRepository
 import com.boom.harmix.core.NetworkMonitor
-import com.boom.harmix.data.local.LibraryRepository
-import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.data.cloud.FirestoreLibraryRepository
+import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.innertube.InnertubeRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class SyncSummary(val playlists: Int, val songs: Int, val likedSongs: Int = 0)
+data class SyncSummary(
+    val playlists: Int,
+    val songs: Int,
+    val likedSongs: Int = 0,
+    val migratedPlaylists: Int = 0
+)
 
 /** Google needs the user to approve the YouTube scope: launch [intent]. */
 class YtConsentRequiredException(val intent: android.content.Intent) :
     Exception("Google needs your permission to read YouTube playlists.")
 
 /**
- * Syncs YouTube Music library into Harmix.
- *
- * Primary path: Pure Kotlin InnerTube (`InnertubeRepository`) using the user's
- * YouTube Music WebView session. Syncs:
- *  - YouTube Music Liked Music (`VLLM`) into Harmix Liked Songs + playlist
- *  - All user-created AND saved YouTube Music playlists (`FEmusic_liked_playlists`)
- *
- * Legacy fallback: YouTube Data API v3 via Google OAuth if only an OAuth account is linked.
+ * Syncs YouTube Music library & handles the automatic one-time migration of existing
+ * Harmix Firestore playlists into the user's YouTube Music account.
  */
 @Singleton
 class YtMusicSyncRepository @Inject constructor(
-    private val accounts: GoogleAccountsRepository,
     private val innertubeRepository: InnertubeRepository,
-    private val libraryRepository: LibraryRepository,
+    private val firestoreLibraryRepository: FirestoreLibraryRepository,
+    private val userSessionRepository: UserSessionRepository,
     private val networkMonitor: NetworkMonitor
 ) {
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
-        .build()
-
     suspend fun syncPlaylists(): SyncSummary = withContext(Dispatchers.IO) {
         networkMonitor.requireOnline()
-        if (innertubeRepository.isSignedIn) {
-            return@withContext syncViaInnertube()
+        if (!innertubeRepository.isSignedIn) {
+            throw IllegalStateException("Connect your YouTube Music account first.")
         }
-        syncViaLegacyYoutubeDataApi()
-    }
 
-    private suspend fun syncViaInnertube(): SyncSummary {
-        // Fast live library cache refresh: fetches YT Music playlist cards + Liked Music
-        // in parallel and stores them in the local disk cache (~1-2s, never times out).
+        // 1. Run one-time auto-migration of any existing Harmix Firestore playlists -> YouTube Music
+        val uid = (userSessionRepository.session.value as? UserSession.Authenticated)?.uid
+        val migratedCount = if (uid != null) {
+            runCatching { migrateLegacyFirestorePlaylistsIfNeeded(uid) }
+                .onFailure { AppLogger.e(TAG, "Auto-migration failed (will retry later)", it) }
+                .getOrDefault(0)
+        } else {
+            0
+        }
+
+        // 2. Refresh full live cache (playlists, Liked Music VLLM, subscribed artists, history)
         val snapshot = innertubeRepository.refreshLibraryCache(force = true)
+        runCatching { innertubeRepository.refreshListeningHistory() }
+
         val playlistCount = snapshot.playlists.size + if (snapshot.likedPreview.isNotEmpty()) 1 else 0
         val likedCount = snapshot.likedTotalHint
-        return SyncSummary(
+        AppLogger.i(TAG, "Sync complete: $playlistCount playlists, $likedCount liked, $migratedCount migrated")
+        SyncSummary(
             playlists = playlistCount,
             songs = likedCount,
-            likedSongs = likedCount
+            likedSongs = likedCount,
+            migratedPlaylists = migratedCount
         )
     }
 
-    private suspend fun syncViaLegacyYoutubeDataApi(): SyncSummary {
-        val token = when (val result = accounts.youtubeAccessToken()) {
-            is YtTokenResult.Success -> result.token
-            is YtTokenResult.NeedsConsent -> throw YtConsentRequiredException(result.intent)
-            is YtTokenResult.NotConnected ->
-                throw IllegalStateException("Connect your YouTube Music account first.")
-            is YtTokenResult.Error -> throw IllegalStateException(result.message)
+    /**
+     * One-time automatic migration: pushes any existing Harmix-created Firestore playlists
+     * to YouTube Music (1 `playlist/create` call per playlist), skipping playlists that
+     * already exist by title in YouTube Music, and marks `migratedToYtMusic = true`
+     * while keeping Firestore docs untouched as a safe read-only archive.
+     */
+    suspend fun migrateLegacyFirestorePlaylistsIfNeeded(uid: String): Int = withContext(Dispatchers.IO) {
+        if (!innertubeRepository.isSignedIn) return@withContext 0
+        if (innertubeRepository.isMigrationMarkedDone(uid)) return@withContext 0
+
+        val alreadyMigratedRemote = runCatching {
+            firestoreLibraryRepository.hasMigratedToYtMusic(uid)
+        }.getOrDefault(false)
+        if (alreadyMigratedRemote) {
+            innertubeRepository.markMigrationDone(uid)
+            return@withContext 0
         }
 
-        var playlistCount = 0
-        var songCount = 0
-
-        var pageToken: String? = null
-        do {
-            val url = buildString {
-                append("https://www.googleapis.com/youtube/v3/playlists")
-                append("?part=snippet&mine=true&maxResults=50")
-                if (pageToken != null) append("&pageToken=$pageToken")
-            }
-            val json = getJson(url, token)
-            val items = json.optJSONArray("items") ?: break
-
-            for (i in 0 until items.length()) {
-                val playlist = items.optJSONObject(i) ?: continue
-                val playlistId = playlist.optString("id")
-                if (playlistId.isBlank()) continue
-                val name = playlist.optJSONObject("snippet")?.optString("title").orEmpty()
-                    .ifBlank { "YouTube playlist" }
-
-                val localId = libraryRepository.getOrCreateRemotePlaylist(playlistId, "$name (YouTube)")
-                playlistCount++
-                songCount += importPlaylistItems(playlistId, localId, token)
-            }
-            pageToken = json.optString("nextPageToken").ifBlank { null }
-        } while (pageToken != null)
-
-        return SyncSummary(playlistCount, songCount)
-    }
-
-    private suspend fun importPlaylistItems(
-        remotePlaylistId: String,
-        localPlaylistId: Long,
-        token: String
-    ): Int {
-        var added = 0
-        var pageToken: String? = null
-        do {
-            val url = buildString {
-                append("https://www.googleapis.com/youtube/v3/playlistItems")
-                append("?part=snippet&maxResults=50&playlistId=$remotePlaylistId")
-                if (pageToken != null) append("&pageToken=$pageToken")
-            }
-            val json = getJson(url, token)
-            val items = json.optJSONArray("items") ?: break
-
-            for (i in 0 until items.length()) {
-                val snippet = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
-                val videoId = snippet.optJSONObject("resourceId")?.optString("videoId").orEmpty()
-                if (videoId.isBlank()) continue
-                val title = snippet.optString("title", "Unknown title")
-                if (title == "Private video" || title == "Deleted video") continue
-
-                val thumb = snippet.optJSONObject("thumbnails")
-                    ?.let { it.optJSONObject("high") ?: it.optJSONObject("default") }
-                    ?.optString("url")
-
-                val wasAdded = libraryRepository.addSongToPlaylistIfAbsent(
-                    localPlaylistId,
-                    StreamItem(
-                        title = title,
-                        url = "https://www.youtube.com/watch?v=$videoId",
-                        thumbnailUrl = thumb?.ifBlank { null },
-                        uploader = snippet.optString("videoOwnerChannelTitle", "")
-                    )
-                )
-                if (wasAdded) added++
-            }
-            pageToken = json.optString("nextPageToken").ifBlank { null }
-        } while (pageToken != null)
-        return added
-    }
-
-    private fun getJson(url: String, token: String): JSONObject {
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $token")
-            .build()
-
-        http.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("YouTube sync failed (${response.code}). $body")
-            }
-            return JSONObject(body)
+        val legacyPlaylists = firestoreLibraryRepository.fetchLegacyHarmixPlaylistsOnce(uid)
+        if (legacyPlaylists.isEmpty()) {
+            runCatching { firestoreLibraryRepository.markMigratedToYtMusic(uid) }
+            innertubeRepository.markMigrationDone(uid)
+            AppLogger.i(TAG, "No legacy Firestore playlists to migrate; marked complete.")
+            return@withContext 0
         }
+
+        val existingYtTitles = runCatching {
+            innertubeRepository.getLibraryPlaylists().mapTo(HashSet()) { it.title.trim().lowercase() }
+        }.getOrDefault(HashSet())
+
+        var migrated = 0
+        for (pl in legacyPlaylists) {
+            val normalizedName = pl.name.trim().lowercase()
+            if (normalizedName in existingYtTitles) {
+                AppLogger.i(TAG, "Skipping migration of '${pl.name}' — already exists on YT Music")
+                continue
+            }
+            val result = runCatching {
+                innertubeRepository.createYtPlaylist(title = pl.name.trim(), initialTracks = pl.songs)
+            }
+            if (result.isSuccess) {
+                migrated++
+                existingYtTitles.add(normalizedName)
+            } else {
+                AppLogger.w(TAG, "Failed migrating playlist '${pl.name}'", result.exceptionOrNull())
+            }
+        }
+
+        runCatching { firestoreLibraryRepository.markMigratedToYtMusic(uid) }
+        innertubeRepository.markMigrationDone(uid)
+        AppLogger.i(TAG, "One-time Firestore -> YT Music migration complete: migrated $migrated/${legacyPlaylists.size} playlists")
+        migrated
     }
 
     private companion object {

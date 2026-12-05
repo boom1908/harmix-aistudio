@@ -54,6 +54,7 @@ import com.boom.harmix.auth.AccountSlot
 import com.boom.harmix.auth.GoogleAccountInfo
 import com.boom.harmix.innertube.YtMusicSession
 import com.boom.harmix.ui.components.Artwork
+import com.boom.harmix.ui.components.LocalBottomOverlayPadding
 import com.boom.harmix.ui.theme.Charcoal
 import com.boom.harmix.ui.theme.EmberRed
 import com.boom.harmix.ui.theme.GlassCardBrush
@@ -69,11 +70,12 @@ import com.boom.harmix.ui.viewmodel.SyncState
 fun AccountScreen(
     onOpenSettings: () -> Unit,
     onOpenListeningHistory: () -> Unit,
-    onOpenYtMusicLogin: () -> Unit = {},
+    onOpenYtMusicLogin: (clearCookies: Boolean) -> Unit = {},
     viewModel: AccountViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val mainAccount by viewModel.mainAccount.collectAsState()
     val ytAccount by viewModel.ytAccount.collectAsState()
     val ytMusicSession by viewModel.ytMusicSession.collectAsState()
@@ -194,7 +196,8 @@ fun AccountScreen(
                 ytMusicSession = ytMusicSession,
                 legacyAccount = ytAccount,
                 syncState = syncState,
-                onConnectYtMusic = onOpenYtMusicLogin,
+                onConnectYtMusic = { onOpenYtMusicLogin(false) },
+                onSwitchYtMusic = { onOpenYtMusicLogin(true) },
                 onDisconnect = { viewModel.disconnectYtMusic() },
                 onResync = { viewModel.syncNow() }
             )
@@ -202,14 +205,16 @@ fun AccountScreen(
 
         Text(
             text = if (mainAccount != null) {
-                "Connect YouTube Music directly to sync your Liked Music, created & saved playlists, " +
-                    "subscribed artists, and personalized mixes — separate from your Harmix account."
+                "Connect YouTube Music with the same Google account for 2-way sync of Liked Music, " +
+                    "playlists, subscribed artists, and listening history — cached locally for instant loading."
             } else {
                 "Sign in with Google to synchronize your playlists, liked songs, and personalized recommendations."
             },
             color = SoftGrey,
             style = MaterialTheme.typography.labelMedium
         )
+
+        Spacer(Modifier.height(bottomOverlayPadding))
     }
 }
 
@@ -341,16 +346,18 @@ private fun YouTubeSyncCard(
     legacyAccount: GoogleAccountInfo?,
     syncState: SyncState,
     onConnectYtMusic: () -> Unit,
+    onSwitchYtMusic: () -> Unit,
     onDisconnect: () -> Unit,
     onResync: () -> Unit
 ) {
     val isConnected = (ytMusicSession?.isSignedIn == true) || legacyAccount != null
     val title = ytMusicSession?.accountName?.takeIf { it.isNotBlank() } ?: "YouTube Music sync"
     val subtitle = when {
-        ytMusicSession?.isSignedIn == true -> ytMusicSession.accountHandle
-            ?: "Connected directly to YouTube Music (Liked Music + Playlists)"
-        legacyAccount != null -> "${legacyAccount.email} (Legacy YouTube API — reconnect for YT Music)"
-        else -> "Connect YouTube Music to sync Liked Music, saved playlists & mixes"
+        ytMusicSession?.isSignedIn == true -> ytMusicSession.accountEmail
+            ?: ytMusicSession.accountHandle
+            ?: "2-way synced with YouTube Music"
+        legacyAccount != null -> "${legacyAccount.email} (Legacy — reconnect for YouTube Music)"
+        else -> "Connect YouTube Music to 2-way sync playlists, Liked Music & artists"
     }
 
     SectionCard {
@@ -376,7 +383,10 @@ private fun YouTubeSyncCard(
                 text = buildString {
                     append("Synced ${syncState.playlists} playlists")
                     if (syncState.likedSongs > 0) append(" & Liked Music")
-                    append(" to Library (cached locally).")
+                    if (syncState.migratedPlaylists > 0) {
+                        append(" · Migrated ${syncState.migratedPlaylists} Harmix playlist${if (syncState.migratedPlaylists == 1) "" else "s"} to YT Music")
+                    }
+                    append(" (cached locally).")
                 },
                 color = Ivory,
                 style = MaterialTheme.typography.bodySmall,
@@ -434,11 +444,11 @@ private fun YouTubeSyncCard(
                 ) { Text(text = "Disconnect") }
             }
             Button(
-                onClick = onConnectYtMusic,
+                onClick = onSwitchYtMusic,
                 shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, GlassSpecularBorder),
                 colors = ButtonDefaults.buttonColors(containerColor = GlassFill, contentColor = Ivory),
-                modifier = Modifier.fillMaxWidth().height(46.dp)
+                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("switch_yt_music_button")
             ) { Text(text = "Switch YouTube Music account", fontWeight = FontWeight.SemiBold) }
         }
     }

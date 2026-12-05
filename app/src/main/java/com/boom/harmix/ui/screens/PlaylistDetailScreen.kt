@@ -53,6 +53,7 @@ import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.EmptyState
 import com.boom.harmix.ui.components.GhostPillButton
 import com.boom.harmix.ui.components.GoldPillButton
+import com.boom.harmix.ui.components.LocalBottomOverlayPadding
 import com.boom.harmix.ui.components.TrackRow
 import com.boom.harmix.ui.theme.Bone
 import com.boom.harmix.ui.theme.Charcoal
@@ -80,6 +81,7 @@ fun PlaylistDetailScreen(
     var showShare by remember { mutableStateOf(false) }
     var optionsTarget by remember { mutableStateOf<StreamItem?>(null) }
 
+    val bottomOverlayPadding = LocalBottomOverlayPadding.current
     val songs = playlist?.songs.orEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -104,7 +106,7 @@ fun PlaylistDetailScreen(
             }
         }
 
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(contentPadding = PaddingValues(bottom = bottomOverlayPadding + 24.dp)) {
             item {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),

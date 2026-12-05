@@ -19,10 +19,12 @@ object InnertubeParser {
         val header = findFirstObject(root, "activeAccountHeaderRenderer") ?: return null
         val name = extractRunsText(header["accountName"])?.takeIf { it.isNotBlank() } ?: return null
         val handle = extractRunsText(header["channelHandle"])?.takeIf { it.isNotBlank() }
+        val email = extractRunsText(header["email"])?.takeIf { it.contains("@") }
         val avatar = extractBestThumbnail(header["accountPhoto"])
         return YtMusicAccountProfile(
             name = name,
             handle = handle,
+            email = email,
             avatarUrl = upgradeThumbnailUrl(avatar, 256)
         )
     }
@@ -121,14 +123,11 @@ object InnertubeParser {
                 ?: extractBestThumbnail(header?.get("foregroundThumbnail")),
             sizePx = 544
         )
-        val subscribers = header?.get("subscriptionButton")
-            ?.jsonObject?.get("subscribeButtonRenderer")
-            ?.jsonObject?.get("subscriberCountText")
-            ?.let(::extractRunsText)
-            ?: header?.get("subscriptionButton")
-                ?.jsonObject?.get("subscribeButtonRenderer")
-                ?.jsonObject?.get("shortSubscriberCountText")
-                ?.let(::extractRunsText)
+        val subRenderer = header?.get("subscriptionButton")
+            ?.jsonObject?.get("subscribeButtonRenderer")?.jsonObject
+        val subscribers = subRenderer?.get("subscriberCountText")?.let(::extractRunsText)
+            ?: subRenderer?.get("shortSubscriberCountText")?.let(::extractRunsText)
+        val isSubscribed = subRenderer?.get("subscribed")?.jsonPrimitive?.contentOrNull == "true"
 
         var moreSongsBrowseId: String? = null
         val topSongs = mutableListOf<StreamItem>()
@@ -161,6 +160,7 @@ object InnertubeParser {
             name = name,
             avatarUrl = avatar,
             subscribers = subscribers,
+            isSubscribed = isSubscribed,
             topSongs = topSongs.distinctBy { it.url },
             moreSongsBrowseId = moreSongsBrowseId
         )
@@ -240,39 +240,97 @@ object InnertubeParser {
     }
 
     /**
-     * Extracts playlist title and artwork from a playlist browse response header.
+     * Extracts playlist title, artwork, and whether the playlist is user-editable from a browse header.
      */
-    fun parsePlaylistHeader(root: JsonObject): Pair<String?, String?> {
-        val header = findFirstObject(root, "musicResponsiveHeaderRenderer")
+    fun parsePlaylistHeader(root: JsonObject): Triple<String?, String?, Boolean> {
+        val editableHeader = findFirstObject(root, "musicEditablePlaylistDetailHeaderRenderer")
+        val header = editableHeader?.get("header")?.jsonObject?.let { h ->
+            h["musicResponsiveHeaderRenderer"]?.jsonObject
+                ?: h["musicDetailHeaderRenderer"]?.jsonObject
+        } ?: findFirstObject(root, "musicResponsiveHeaderRenderer")
             ?: findFirstObject(root, "musicDetailHeaderRenderer")
-            ?: findFirstObject(root, "musicEditablePlaylistDetailHeaderRenderer")
-                ?.get("header")?.jsonObject
-                ?.let { h ->
-                    h["musicResponsiveHeaderRenderer"]?.jsonObject
-                        ?: h["musicDetailHeaderRenderer"]?.jsonObject
-                }
         val title = header?.get("title")?.let(::extractRunsText)?.trim()?.takeIf { it.isNotBlank() }
         val thumb = upgradeThumbnailUrl(extractBestThumbnail(header?.get("thumbnail")), 544)
-        return title to thumb
+        return Triple(title, thumb, editableHeader != null)
     }
 
     /**
-     * Parses a playlist, Liked Music (`VLLM`), or artist Top Songs browse/continuation page.
+     * Parses a playlist, Liked Music (`VLLM`), History (`FEmusic_history`), or artist Top Songs page,
+     * including each track's `setVideoId` so tracks can be removed from owned YT Music playlists.
      */
     fun parsePlaylistTracks(root: JsonObject, fallbackArtist: String = ""): PagedTracks {
         val tracks = mutableListOf<StreamItem>()
+        val setVideoIds = LinkedHashMap<String, String>()
         val seen = HashSet<String>()
 
         val renderers = findAllObjects(root, "musicResponsiveListItemRenderer")
         for (renderer in renderers) {
             val item = parseResponsiveTrack(renderer, fallbackArtist = fallbackArtist) ?: continue
+            val videoId = extractVideoIdFromUrl(item.url)
+            if (videoId != null) {
+                extractSetVideoId(renderer)?.let { setId -> setVideoIds[videoId] = setId }
+            }
             if (seen.add(item.url)) {
                 tracks.add(item)
             }
         }
 
         val continuation = extractContinuationToken(root)
-        return PagedTracks(tracks = tracks, continuation = continuation)
+        return PagedTracks(tracks = tracks, continuation = continuation, setVideoIds = setVideoIds)
+    }
+
+    /**
+     * Parses live autocomplete and synced YT Music search history suggestions from
+     * `music/get_search_suggestions`.
+     */
+    fun parseSearchSuggestions(root: JsonObject): List<SearchSuggestionItem> {
+        val out = mutableListOf<SearchSuggestionItem>()
+        val seen = HashSet<String>()
+
+        for (hist in findAllObjects(root, "historySuggestionRenderer")) {
+            val query = extractRunsText(hist["suggestion"])?.trim()
+                ?: hist["navigationEndpoint"]?.jsonObject?.get("searchEndpoint")?.jsonObject
+                    ?.get("query")?.jsonPrimitive?.contentOrNull?.trim()
+                ?: continue
+            if (query.isBlank() || !seen.add(query.lowercase())) continue
+            val token = findFirstObject(hist, "feedbackEndpoint")
+                ?.get("feedbackToken")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            out.add(SearchSuggestionItem(query = query, isHistory = true, feedbackToken = token))
+        }
+
+        for (sug in findAllObjects(root, "searchSuggestionRenderer")) {
+            val query = extractRunsText(sug["suggestion"])?.trim()
+                ?: sug["navigationEndpoint"]?.jsonObject?.get("searchEndpoint")?.jsonObject
+                    ?.get("query")?.jsonPrimitive?.contentOrNull?.trim()
+                ?: continue
+            if (query.isBlank() || !seen.add(query.lowercase())) continue
+            out.add(SearchSuggestionItem(query = query, isHistory = false))
+        }
+
+        return out
+    }
+
+    fun parseTrackFromWatchNext(nextRoot: JsonObject, targetVideoId: String): StreamItem? {
+        val queue = parseWatchQueue(nextRoot)
+        return queue.firstOrNull { extractVideoIdFromUrl(it.url) == targetVideoId }
+            ?: queue.firstOrNull()
+    }
+
+    private fun extractSetVideoId(renderer: JsonObject): String? {
+        renderer["playlistItemData"]?.jsonObject?.get("playlistSetVideoId")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        // Fallback: read from remove-from-playlist menu action
+        val editEndpoints = findAllObjects(renderer, "playlistEditEndpoint")
+        for (ep in editEndpoints) {
+            val actions = ep["actions"] as? JsonArray ?: continue
+            for (act in actions) {
+                val obj = act as? JsonObject ?: continue
+                val setId = obj["setVideoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (setId != null) return setId
+            }
+        }
+        return null
     }
 
     /**

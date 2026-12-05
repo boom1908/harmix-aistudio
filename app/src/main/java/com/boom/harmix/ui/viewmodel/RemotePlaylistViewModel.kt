@@ -3,10 +3,10 @@ package com.boom.harmix.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.boom.harmix.core.OfflineException
-import com.boom.harmix.data.local.LibraryRepository
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.InnertubeRepository
 import com.boom.harmix.innertube.RemotePlaylistPage
+import com.boom.harmix.innertube.extractVideoIdFromUrl
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,8 +27,7 @@ sealed class RemotePlaylistUiState {
 
 @HiltViewModel
 class RemotePlaylistViewModel @Inject constructor(
-    private val innertubeRepository: InnertubeRepository,
-    private val libraryRepository: LibraryRepository
+    private val innertubeRepository: InnertubeRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<RemotePlaylistUiState>(RemotePlaylistUiState.Loading)
@@ -36,6 +35,8 @@ class RemotePlaylistViewModel @Inject constructor(
 
     private val _isSavingCopy = MutableStateFlow(false)
     val isSavingCopy: StateFlow<Boolean> = _isSavingCopy.asStateFlow()
+
+    val isYtMusicSignedIn: Boolean get() = innertubeRepository.isSignedIn
 
     private var loadedBrowseId: String? = null
 
@@ -53,7 +54,7 @@ class RemotePlaylistViewModel @Inject constructor(
 
         viewModelScope.launch {
             val cached = innertubeRepository.getCachedPlaylistPage(browseId)
-            if (cached != null && cached.tracks.isNotEmpty()) {
+            if (cached != null && (cached.tracks.isNotEmpty() || cached.isEditable)) {
                 _uiState.value = RemotePlaylistUiState.Content(
                     page = cached.copy(
                         title = cached.title.ifBlank { fallbackTitle.ifBlank { "Playlist" } },
@@ -71,15 +72,10 @@ class RemotePlaylistViewModel @Inject constructor(
                     fallbackTitle = fallbackTitle,
                     fallbackThumb = fallbackThumb
                 )
-                if (fresh.tracks.isNotEmpty()) {
+                if (fresh.tracks.isNotEmpty() || fresh.isEditable || cached == null) {
                     _uiState.value = RemotePlaylistUiState.Content(page = fresh, isRefreshing = false)
-                } else if (cached != null) {
-                    _uiState.value = RemotePlaylistUiState.Content(
-                        page = cached,
-                        isRefreshing = false
-                    )
                 } else {
-                    _uiState.value = RemotePlaylistUiState.Content(page = fresh, isRefreshing = false)
+                    _uiState.value = RemotePlaylistUiState.Content(page = cached, isRefreshing = false)
                 }
             } catch (e: OfflineException) {
                 if (cached != null) {
@@ -132,14 +128,67 @@ class RemotePlaylistViewModel @Inject constructor(
         }
     }
 
-    fun saveCopyToHarmix(title: String, songs: List<StreamItem>, onSaved: () -> Unit) {
+    fun renamePlaylist(newTitle: String, onResult: (Boolean, String) -> Unit) {
+        val current = _uiState.value as? RemotePlaylistUiState.Content ?: return
+        val trimmed = newTitle.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            try {
+                innertubeRepository.renameYtPlaylist(current.page.browseId, trimmed)
+                _uiState.value = current.copy(page = current.page.copy(title = trimmed))
+                onResult(true, "Renamed to '$trimmed'")
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Couldn't rename playlist.")
+            }
+        }
+    }
+
+    fun deletePlaylist(onResult: (Boolean, String) -> Unit) {
+        val current = _uiState.value as? RemotePlaylistUiState.Content ?: return
+        viewModelScope.launch {
+            try {
+                innertubeRepository.deleteYtPlaylist(current.page.browseId)
+                onResult(true, "Deleted from YouTube Music")
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Couldn't delete playlist.")
+            }
+        }
+    }
+
+    fun removeTrack(song: StreamItem, onResult: (Boolean, String) -> Unit) {
+        val current = _uiState.value as? RemotePlaylistUiState.Content ?: return
+        val videoId = extractVideoIdFromUrl(song.url)
+        val setId = videoId?.let { current.page.setVideoIds[it] }
+        viewModelScope.launch {
+            try {
+                innertubeRepository.removeTrackFromYtPlaylist(
+                    playlistId = current.page.browseId,
+                    item = song,
+                    knownSetVideoId = setId
+                )
+                val updatedTracks = current.page.tracks.filterNot { it.url == song.url }
+                _uiState.value = current.copy(page = current.page.copy(tracks = updatedTracks))
+                onResult(true, "Removed from playlist")
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Couldn't remove track.")
+            }
+        }
+    }
+
+    fun saveCopyToYtMusic(title: String, songs: List<StreamItem>, onResult: (Boolean, String) -> Unit) {
         if (_isSavingCopy.value || songs.isEmpty()) return
+        if (!innertubeRepository.isSignedIn) {
+            onResult(false, "Connect YouTube Music first to save playlists.")
+            return
+        }
         viewModelScope.launch {
             _isSavingCopy.value = true
             try {
-                val playlistId = libraryRepository.createPlaylist(title.ifBlank { "Saved Playlist" })
-                libraryRepository.mergeSongsIntoPlaylist(playlistId, songs)
-                onSaved()
+                val cleanTitle = title.ifBlank { "Saved Playlist" }
+                innertubeRepository.createYtPlaylist(cleanTitle, songs)
+                onResult(true, "Saved '$cleanTitle' to YouTube Music")
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Couldn't save playlist copy.")
             } finally {
                 _isSavingCopy.value = false
             }

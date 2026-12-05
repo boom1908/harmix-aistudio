@@ -203,6 +203,32 @@ class FirestoreLibraryRepository @Inject constructor() {
         }.await()
     }
 
+    suspend fun hasMigratedToYtMusic(uid: String): Boolean {
+        val doc = firestore.collection("users").document(uid).get().await()
+        return doc.getBoolean("migratedToYtMusic") == true
+    }
+
+    suspend fun markMigratedToYtMusic(uid: String) {
+        firestore.collection("users").document(uid).set(
+            mapOf("migratedToYtMusic" to true),
+            SetOptions.merge()
+        ).await()
+    }
+
+    /**
+     * Reads legacy Harmix-created playlists from Firestore ONCE for the automatic
+     * one-time migration to YouTube Music, skipping any old already-synced remote copies.
+     */
+    suspend fun fetchLegacyHarmixPlaylistsOnce(uid: String): List<PlaylistUi> {
+        val docs = playlistsRef(uid).get().await().documents
+        return docs.mapNotNull { doc ->
+            val remoteId = doc.getString("remoteId").orEmpty()
+            if (remoteId.isNotBlank()) return@mapNotNull null
+            val ui = doc.toPlaylistUi() ?: return@mapNotNull null
+            if (ui.name.isBlank() || ui.songs.isEmpty()) null else ui
+        }
+    }
+
     private fun playlistsRef(uid: String) =
         firestore.collection("users").document(uid).collection("playlists")
 

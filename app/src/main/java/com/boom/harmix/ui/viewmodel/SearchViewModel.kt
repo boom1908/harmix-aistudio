@@ -8,11 +8,16 @@ import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.ArtistSearchHit
 import com.boom.harmix.innertube.ExploreFeedData
 import com.boom.harmix.innertube.InnertubeRepository
+import com.boom.harmix.innertube.SearchSuggestionItem
+import com.boom.harmix.innertube.YtLinkTarget
 import com.boom.harmix.innertube.YtMusicPlaylistCard
+import com.boom.harmix.innertube.parseYouTubeLink
 import com.boom.harmix.metadata.MetadataRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +54,18 @@ class SearchViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<SearchUiState>(SearchUiState.Idle)
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
+    private val _suggestions = MutableStateFlow<List<SearchSuggestionItem>>(emptyList())
+    val suggestions: StateFlow<List<SearchSuggestionItem>> = _suggestions.asStateFlow()
+
+    private val _remoteRecentSearches = MutableStateFlow<List<SearchSuggestionItem>>(emptyList())
+    val remoteRecentSearches: StateFlow<List<SearchSuggestionItem>> = _remoteRecentSearches.asStateFlow()
+
+    private val _detectedLink = MutableStateFlow<YtLinkTarget?>(null)
+    val detectedLink: StateFlow<YtLinkTarget?> = _detectedLink.asStateFlow()
+
+    private val _isResolvingLink = MutableStateFlow(false)
+    val isResolvingLink: StateFlow<Boolean> = _isResolvingLink.asStateFlow()
+
     private val _exploreState = MutableStateFlow(
         ExploreUiState(
             feed = ExploreFeedData(moodCards = InnertubeRepository.DEFAULT_EXPLORE_MOODS),
@@ -59,8 +76,23 @@ class SearchViewModel @Inject constructor(
 
     val history: StateFlow<List<String>> = searchHistoryStore.history
 
+    private var suggestionJob: Job? = null
+
     init {
         loadExplore(forceRefresh = false)
+        refreshRemoteSearchHistory()
+    }
+
+    fun refreshRemoteSearchHistory() {
+        if (!innertubeRepository.isSignedIn) return
+        viewModelScope.launch {
+            val synced = runCatching {
+                innertubeRepository.getSearchSuggestions("").filter { it.isHistory }
+            }.getOrDefault(emptyList())
+            if (synced.isNotEmpty()) {
+                _remoteRecentSearches.value = synced
+            }
+        }
     }
 
     fun loadExplore(forceRefresh: Boolean = false) {
@@ -96,14 +128,66 @@ class SearchViewModel @Inject constructor(
 
     fun onQueryChanged(newQuery: String) {
         _query.value = newQuery
+        val link = parseYouTubeLink(newQuery)
+        _detectedLink.value = link
+
         if (newQuery.isBlank()) {
+            suggestionJob?.cancel()
+            _suggestions.value = emptyList()
             _uiState.value = SearchUiState.Idle
+            return
+        }
+
+        if (link != null) {
+            suggestionJob?.cancel()
+            _suggestions.value = emptyList()
+            return
+        }
+
+        // Debounced live autocomplete + synced YT Music history suggestions
+        suggestionJob?.cancel()
+        suggestionJob = viewModelScope.launch {
+            delay(180)
+            val fetched = runCatching {
+                innertubeRepository.getSearchSuggestions(newQuery.trim())
+            }.getOrDefault(emptyList())
+            if (_query.value == newQuery) {
+                _suggestions.value = fetched.take(8)
+            }
         }
     }
 
     fun clearQuery() {
+        suggestionJob?.cancel()
         _query.value = ""
+        _detectedLink.value = null
+        _suggestions.value = emptyList()
         _uiState.value = SearchUiState.Idle
+    }
+
+    fun resolveTrackLink(videoId: String, onResolved: (StreamItem) -> Unit) {
+        if (_isResolvingLink.value) return
+        viewModelScope.launch {
+            _isResolvingLink.value = true
+            try {
+                val track = innertubeRepository.resolveTrackByVideoId(videoId)
+                onResolved(track)
+            } finally {
+                _isResolvingLink.value = false
+            }
+        }
+    }
+
+    fun removeSuggestionHistory(item: SearchSuggestionItem) {
+        searchHistoryStore.remove(item.query)
+        _suggestions.value = _suggestions.value.filterNot { it.query.equals(item.query, ignoreCase = true) }
+        _remoteRecentSearches.value = _remoteRecentSearches.value.filterNot { it.query.equals(item.query, ignoreCase = true) }
+        val token = item.feedbackToken
+        if (!token.isNullOrBlank()) {
+            viewModelScope.launch {
+                innertubeRepository.removeSearchHistorySuggestion(token)
+            }
+        }
     }
 
     fun runSearch(customQuery: String? = null) {
@@ -112,8 +196,11 @@ class SearchViewModel @Inject constructor(
             _uiState.value = SearchUiState.Idle
             return
         }
+        suggestionJob?.cancel()
+        _suggestions.value = emptyList()
         if (customQuery != null) {
             _query.value = currentQuery
+            _detectedLink.value = parseYouTubeLink(currentQuery)
         }
         searchHistoryStore.add(currentQuery)
 
@@ -149,6 +236,7 @@ class SearchViewModel @Inject constructor(
                         playlists = playlists
                     )
                 }
+                refreshRemoteSearchHistory()
             } catch (e: OfflineException) {
                 _uiState.value = SearchUiState.Error(e.message ?: "You're offline.", offline = true)
             } catch (e: Exception) {
@@ -161,7 +249,14 @@ class SearchViewModel @Inject constructor(
         runSearch(term)
     }
 
-    fun removeHistory(term: String) = searchHistoryStore.remove(term)
+    fun removeHistory(term: String) {
+        searchHistoryStore.remove(term)
+        val matchingRemote = _remoteRecentSearches.value.firstOrNull { it.query.equals(term, ignoreCase = true) }
+        _remoteRecentSearches.value = _remoteRecentSearches.value.filterNot { it.query.equals(term, ignoreCase = true) }
+        matchingRemote?.feedbackToken?.let { token ->
+            viewModelScope.launch { innertubeRepository.removeSearchHistorySuggestion(token) }
+        }
+    }
 
     fun clearHistory() = searchHistoryStore.clear()
 }
