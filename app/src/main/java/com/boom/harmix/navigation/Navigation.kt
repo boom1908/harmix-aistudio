@@ -229,7 +229,9 @@ fun HarmixNavHost(
                 onToggleLike = onToggleLike,
                 onBack = { navController.popBackStack() },
                 onPlayQueue = onPlayQueue,
-                onAddToQueue = onAddToQueue
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onAddToPlaylistRequest = onAddToPlaylistRequest
             )
         }
         composable(HarmixDestination.Account.route) {

@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
     private var playlistDialogTarget by mutableStateOf<StreamItem?>(null)
     private var lyricsResult by mutableStateOf<LyricsResult?>(null)
     private var isExtendingQueue = false
+    private var isLoadingMoreQueue by mutableStateOf(false)
 
     private var isLiked by mutableStateOf(false)
     private var likedUrls by mutableStateOf<Set<String>>(emptySet())
@@ -224,6 +225,8 @@ class MainActivity : ComponentActivity() {
                         onSeekTo = { positionMs -> mediaController?.seekTo(positionMs) },
                         onQueueItemClick = { index -> mediaController?.seekTo(index, 0L) },
                         onQueueItemRemove = ::removeQueueItem,
+                        isLoadingMoreQueue = isLoadingMoreQueue,
+                        onLoadMoreQueue = { maybeExtendQueue(force = true) },
                         playlistDialogTarget = playlistDialogTarget,
                         onAddToPlaylistRequest = { item -> playlistDialogTarget = item },
                         onDismissPlaylistDialog = { playlistDialogTarget = null },
@@ -320,6 +323,9 @@ class MainActivity : ComponentActivity() {
                 else clearBufferingImmediately()
                 if (playbackState == Player.STATE_ENDED) {
                     finalizeTrackedPlayback(forceHistory = true)
+                    // If playback reached the very end (e.g. user cleared upcoming queue),
+                    // auto-load fresh radio tracks and resume seamlessly.
+                    maybeExtendQueue(force = true, autoAdvanceIfEnded = true)
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -358,8 +364,8 @@ class MainActivity : ComponentActivity() {
                     if (reportedDuration != C.TIME_UNSET && reportedDuration > 0) {
                         rawPlayerDurationMs = reportedDuration
                     }
-                    canSkipNext = player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)
-                    canSkipPrevious = player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    canSkipNext = player.hasNextMediaItem() || player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)
+                    canSkipPrevious = player.hasPreviousMediaItem() || player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
                 }
             }
         })
@@ -533,18 +539,23 @@ class MainActivity : ComponentActivity() {
             QueueItemUi(
                 index = index,
                 title = item.mediaMetadata.title?.toString() ?: "Unknown title",
+                artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                url = item.mediaId,
                 thumbnailUrl = item.mediaMetadata.artworkUri?.toString(),
                 isCurrent = index == currentIndex
             )
         }
+        canSkipNext = controller.hasNextMediaItem() || controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)
+        canSkipPrevious = controller.hasPreviousMediaItem() || controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
     }
 
-    private fun maybeExtendQueue() {
+    private fun maybeExtendQueue(force: Boolean = false, autoAdvanceIfEnded: Boolean = false) {
         val controller = mediaController ?: return
         if (isExtendingQueue) return
-        if ((controller.mediaItemCount - 1 - controller.currentMediaItemIndex) > 2) return
+        if (!force && (controller.mediaItemCount - 1 - controller.currentMediaItemIndex) > 2) return
         val authenticated = sessionState as? UserSession.Authenticated
         isExtendingQueue = true
+        isLoadingMoreQueue = true
         lifecycleScope.launch {
             var addedCount = 0
             try {
@@ -629,10 +640,15 @@ class MainActivity : ComponentActivity() {
                     Log.w("Harmix", "Queue extension produced no new tracks")
                 }
                 refreshQueueState()
+                if (autoAdvanceIfEnded && addedCount > 0 && controller.playbackState == Player.STATE_ENDED && controller.hasNextMediaItem()) {
+                    controller.seekToNext()
+                    controller.play()
+                }
             } catch (e: Exception) {
                 Log.e("Harmix", "Queue extension error", e)
             } finally {
                 isExtendingQueue = false
+                isLoadingMoreQueue = false
             }
         }
     }
@@ -842,10 +858,34 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun playNext(item: StreamItem) { mediaController?.let { isBuffering = true
-        it.addMediaItem((it.currentMediaItemIndex + 1).coerceAtMost(it.mediaItemCount), item.toMediaItem()); refreshQueueState() } }
-    private fun addToQueue(item: StreamItem) { mediaController?.let { it.addMediaItem(item.toMediaItem()); refreshQueueState() } }
-    private fun removeQueueItem(index: Int) { mediaController?.let { it.removeMediaItem(index); refreshQueueState() } }
+    private fun playNext(item: StreamItem) {
+        mediaController?.let {
+            it.addMediaItem((it.currentMediaItemIndex + 1).coerceAtMost(it.mediaItemCount), item.toMediaItem())
+            refreshQueueState()
+            Toast.makeText(this, "Playing next: ${item.title}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun addToQueue(item: StreamItem) {
+        mediaController?.let {
+            it.addMediaItem(item.toMediaItem())
+            refreshQueueState()
+            Toast.makeText(this, "Added to queue", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun removeQueueItem(index: Int) {
+        mediaController?.let { controller ->
+            if (index !in 0 until controller.mediaItemCount) return@let
+            controller.removeMediaItem(index)
+            refreshQueueState()
+            // Automatically refill radio queue when upcoming tracks run low (including 0 left)
+            val remainingUpcoming = controller.mediaItemCount - 1 - controller.currentMediaItemIndex
+            if (remainingUpcoming <= 2 && controller.mediaItemCount > 0) {
+                maybeExtendQueue(force = false)
+            }
+        }
+    }
     private fun togglePlayPause() { mediaController?.let { if (it.isPlaying) it.pause() else it.play() } }
 
     override fun onStop() {

@@ -72,7 +72,9 @@ fun ArtistTopTracksScreen(
     onToggleLike: (StreamItem) -> Unit = {},
     onBack: () -> Unit,
     onPlayQueue: (List<StreamItem>, Int) -> Unit,
+    onPlayNext: (StreamItem) -> Unit = {},
     onAddToQueue: (StreamItem) -> Unit,
+    onAddToPlaylistRequest: (StreamItem) -> Unit = {},
     viewModel: ArtistViewModel = hiltViewModel()
 ) {
     BackHandler(onBack = onBack)
@@ -80,6 +82,7 @@ fun ArtistTopTracksScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     var showShare by remember { mutableStateOf(false) }
+    var optionsTarget by remember { mutableStateOf<StreamItem?>(null) }
 
     LaunchedEffect(artistName, browseId, seedVideoId) {
         viewModel.loadArtist(
@@ -274,7 +277,7 @@ fun ArtistTopTracksScreen(
                                 subtitle = song.uploader,
                                 artworkUrl = song.thumbnailUrl,
                                 onClick = { onPlayQueue(state.songs, index) },
-                                onMoreClick = { onAddToQueue(song) },
+                                onMoreClick = { optionsTarget = song },
                                 isLiked = song.url in likedUrls,
                                 onLikeClick = if (!isGuest) ({ onToggleLike(song) }) else null
                             )
@@ -283,6 +286,17 @@ fun ArtistTopTracksScreen(
                 }
             }
         }
+    }
+
+    optionsTarget?.let { song ->
+        SongOptionsBottomSheet(
+            item = song,
+            isGuest = isGuest,
+            onDismiss = { optionsTarget = null },
+            onPlayNext = onPlayNext,
+            onAddToQueue = onAddToQueue,
+            onAddToPlaylistRequest = onAddToPlaylistRequest
+        )
     }
 
     if (showShare && currentSongs.isNotEmpty()) {

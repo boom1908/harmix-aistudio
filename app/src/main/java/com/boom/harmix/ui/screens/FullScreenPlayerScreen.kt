@@ -121,6 +121,11 @@ fun FullScreenPlayerScreen(
     onAddCurrentTrackToPlaylistRequest: () -> Unit,
     onQueueItemClick: (index: Int) -> Unit,
     onQueueItemRemove: (index: Int) -> Unit,
+    isLoadingMoreQueue: Boolean = false,
+    onLoadMoreQueue: () -> Unit = {},
+    onPlayNext: (com.boom.harmix.extractor.StreamItem) -> Unit = {},
+    onAddToQueue: (com.boom.harmix.extractor.StreamItem) -> Unit = {},
+    onAddToPlaylistRequest: (com.boom.harmix.extractor.StreamItem) -> Unit = {},
     onLyricsClick: () -> Unit,
     onSelectLyricsProvider: (String) -> Unit = {},
     playbackSpeed: Float,
@@ -191,8 +196,8 @@ fun FullScreenPlayerScreen(
         )
     }
 
-    val bodyDragModifier = Modifier.pointerInput(showLyrics) {
-        if (showLyrics) return@pointerInput
+    val bodyDragModifier = Modifier.pointerInput(showLyrics, showQueueSheet) {
+        if (showLyrics || showQueueSheet) return@pointerInput
         val velocityTracker = VelocityTracker()
         var draggingSheet = false
         detectVerticalDragGestures(
@@ -690,15 +695,21 @@ fun FullScreenPlayerScreen(
                 }
             }
         }
-    }
 
-    if (showQueueSheet) {
-        QueueBottomSheet(
-            queueItems = queueItems,
-            onDismiss = { showQueueSheet = false },
-            onItemClick = onQueueItemClick,
-            onRemoveItem = onQueueItemRemove
-        )
+        if (showQueueSheet) {
+            QueueBottomSheet(
+                queueItems = queueItems,
+                isGuest = isGuest,
+                isLoadingMore = isLoadingMoreQueue,
+                onDismiss = { showQueueSheet = false },
+                onItemClick = onQueueItemClick,
+                onRemoveItem = onQueueItemRemove,
+                onLoadMore = onLoadMoreQueue,
+                onPlayNext = onPlayNext,
+                onAddToQueue = onAddToQueue,
+                onAddToPlaylistRequest = onAddToPlaylistRequest
+            )
+        }
     }
 
     if (showSleepTimerSheet) {
