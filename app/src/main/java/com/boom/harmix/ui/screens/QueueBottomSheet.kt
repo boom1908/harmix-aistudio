@@ -1,13 +1,14 @@
 package com.boom.harmix.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,18 +36,15 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,11 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +78,8 @@ import com.boom.harmix.ui.theme.Sand
 import com.boom.harmix.ui.theme.SoftGrey
 import com.boom.harmix.ui.theme.SunsetGold
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * Locked 80%-height "Up next" queue sheet:
@@ -85,21 +87,24 @@ import kotlinx.coroutines.launch
  * - Body is locked so scrolling & horizontal swipe-to-remove NEVER fight vertical dismissal.
  * - Dismisses ONLY via dragging the top header zone, tapping the top scrim / close chevron,
  *   or pressing the system Back button.
- * - Non-current song cards swipe sideways to remove; all cards have a three-dots menu.
+ * - Non-current song cards require a deliberate 65%+ slide toward the edge to remove
+ *   (preventing accidental swipe removals).
+ * - Three-dots menu shows strictly queue-logical actions: Add to Playlist, Like/Unlike,
+ *   Move to Play Next (when not current or already next), Share, and Remove from Queue.
  * - Includes a "Load more" button at the end of the queue to pull fresh AutoPlay Radio tracks.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueBottomSheet(
     queueItems: List<QueueItemUi>,
     isGuest: Boolean,
+    likedUrls: Set<String>,
     isLoadingMore: Boolean,
     onDismiss: () -> Unit,
     onItemClick: (index: Int) -> Unit,
     onRemoveItem: (index: Int) -> Unit,
+    onMoveToNext: (index: Int) -> Unit,
     onLoadMore: () -> Unit,
-    onPlayNext: (StreamItem) -> Unit,
-    onAddToQueue: (StreamItem) -> Unit,
+    onToggleLike: (StreamItem) -> Unit,
     onAddToPlaylistRequest: (StreamItem) -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -110,7 +115,6 @@ fun QueueBottomSheet(
     val currentIndex = queueItems.indexOfFirst { it.isCurrent }
     var didInitialScroll by remember { mutableStateOf(false) }
 
-    // Scroll to the active track once when opening the sheet (not on every swipe removal)
     LaunchedEffect(currentIndex) {
         if (!didInitialScroll && currentIndex >= 0) {
             didInitialScroll = true
@@ -121,7 +125,6 @@ fun QueueBottomSheet(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val sheetHeightDp = maxHeight * 0.80f
         val sheetHeightPx = with(density) { sheetHeightDp.toPx() }.coerceAtLeast(1f)
-        // 0f = fully open at 80%, sheetHeightPx = completely hidden below screen
         val offsetY = remember { Animatable(sheetHeightPx) }
 
         fun animateDismiss(initialVelocity: Float = 0f) {
@@ -181,7 +184,7 @@ fun QueueBottomSheet(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {} // Consume taps inside sheet body
+                    onClick = {}
                 )
                 .navigationBarsPadding()
                 .testTag("queue_sheet_container")
@@ -250,9 +253,9 @@ fun QueueBottomSheet(
                         )
                         Text(
                             text = if (queueItems.size <= 1) {
-                                "Swipe tracks to remove · Drag header to close"
+                                "Drag header to close"
                             } else {
-                                "${queueItems.size} tracks · Swipe sideways to remove"
+                                "${queueItems.size} tracks · Slide all the way to remove"
                             },
                             color = SoftGrey,
                             style = MaterialTheme.typography.labelSmall,
@@ -302,9 +305,8 @@ fun QueueBottomSheet(
                         items = queueItems,
                         key = { idx, item -> "${item.url.ifBlank { item.title }}_$idx" }
                     ) { _, queueItem ->
-                        // Key SwipeToDismissBox per unique item so shifted rows never reuse dismissed state
                         key("${queueItem.url}_${queueItem.index}") {
-                            SwipeableQueueRow(
+                            DeliberateSwipeQueueRow(
                                 item = queueItem,
                                 onClick = { onItemClick(queueItem.index) },
                                 onSwipeRemove = { onRemoveItem(queueItem.index) },
@@ -367,87 +369,165 @@ fun QueueBottomSheet(
     }
 
     optionsTarget?.let { target ->
-        SongOptionsBottomSheet(
+        val canMoveToNext = !target.isCurrent && currentIndex >= 0 && target.index != currentIndex + 1
+        QueueSongOptionsSheet(
             item = target.toStreamItem(),
             isGuest = isGuest,
+            isLiked = target.url in likedUrls,
+            canMoveToNext = canMoveToNext,
+            canRemove = !target.isCurrent,
             onDismiss = { optionsTarget = null },
-            onPlayNext = onPlayNext,
-            onAddToQueue = onAddToQueue,
             onAddToPlaylistRequest = onAddToPlaylistRequest,
-            onRemoveFromQueue = if (!target.isCurrent) {
-                { onRemoveItem(target.index) }
-            } else {
-                null
-            }
+            onToggleLike = onToggleLike,
+            onMoveToNext = { onMoveToNext(target.index) },
+            onRemoveFromQueue = { onRemoveItem(target.index) }
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Custom horizontal swipe-to-remove card that requires sliding at least 65% of the card width
+ * toward the edge (no velocity hair-trigger!) before committing removal.
+ * Provides a haptic tick and visual cue once you cross the 65% threshold.
+ */
 @Composable
-private fun SwipeableQueueRow(
+private fun DeliberateSwipeQueueRow(
     item: QueueItemUi,
     onClick: () -> Unit,
     onSwipeRemove: () -> Unit,
     onMoreClick: () -> Unit
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (!item.isCurrent && value != SwipeToDismissBoxValue.Settled) {
-                onSwipeRemove()
-                true
-            } else {
-                false
-            }
-        }
-    )
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val offsetX = remember { Animatable(0f) }
+    var cardWidthPx by remember { mutableFloatStateOf(0f) }
+    var crossedThreshold by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
 
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = !item.isCurrent,
-        enableDismissFromEndToStart = !item.isCurrent,
-        backgroundContent = {
-            val direction = dismissState.dismissDirection
-            val bgColor by animateColorAsState(
-                targetValue = if (direction == SwipeToDismissBoxValue.Settled) {
-                    Color.Transparent
-                } else {
-                    EmberRed.copy(alpha = 0.28f)
-                },
-                label = "swipe_bg_color"
-            )
-            val alignment = if (direction == SwipeToDismissBoxValue.StartToEnd) {
-                Alignment.CenterStart
-            } else {
-                Alignment.CenterEnd
-            }
-            Box(
+    val thresholdFraction = 0.65f
+    val progress = if (cardWidthPx > 0f) (abs(offsetX.value) / cardWidthPx).coerceIn(0f, 1f) else 0f
+    val isReadyToRemove = progress >= thresholdFraction
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { cardWidthPx = it.width.toFloat() }
+    ) {
+        // Revealed crimson delete backdrop while sliding
+        if (abs(offsetX.value) > 2f && !item.isCurrent) {
+            val alignment = if (offsetX.value > 0f) Alignment.CenterStart else Alignment.CenterEnd
+            val bgAlpha = if (isReadyToRemove) 0.42f else (0.12f + 0.22f * (progress / thresholdFraction))
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .padding(horizontal = 14.dp, vertical = 3.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(bgColor)
+                    .background(EmberRed.copy(alpha = bgAlpha))
                     .padding(horizontal = 20.dp),
-                contentAlignment = alignment
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (alignment == Alignment.CenterStart) Arrangement.Start else Arrangement.End
             ) {
-                if (direction != SwipeToDismissBoxValue.Settled) {
+                if (alignment == Alignment.CenterStart) {
                     Icon(
                         imageVector = Icons.Filled.Delete,
                         contentDescription = "Remove from queue",
-                        tint = EmberRed,
-                        modifier = Modifier.size(22.dp)
+                        tint = if (isReadyToRemove) Ivory else EmberRed,
+                        modifier = Modifier.size(if (isReadyToRemove) 24.dp else 20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isReadyToRemove) "Release to remove" else "Slide to remove",
+                        color = if (isReadyToRemove) Ivory else Bone.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isReadyToRemove) FontWeight.Bold else FontWeight.Medium
+                    )
+                } else {
+                    Text(
+                        text = if (isReadyToRemove) "Release to remove" else "Slide to remove",
+                        color = if (isReadyToRemove) Ivory else Bone.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isReadyToRemove) FontWeight.Bold else FontWeight.Medium
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Remove from queue",
+                        tint = if (isReadyToRemove) Ivory else EmberRed,
+                        modifier = Modifier.size(if (isReadyToRemove) 24.dp else 20.dp)
                     )
                 }
             }
-        },
-        content = {
+        }
+
+        // Foreground song card
+        val dragModifier = if (!item.isCurrent) {
+            Modifier.pointerInput(item.url, item.index, cardWidthPx) {
+                detectHorizontalDragGestures(
+                    onDragStart = { crossedThreshold = false },
+                    onHorizontalDrag = { change, dragAmount ->
+                        if (removing) return@detectHorizontalDragGestures
+                        change.consume()
+                        val maxDrag = cardWidthPx.coerceAtLeast(1f)
+                        val next = (offsetX.value + dragAmount).coerceIn(-maxDrag, maxDrag)
+                        val nowCrossed = abs(next) >= maxDrag * thresholdFraction
+                        if (nowCrossed && !crossedThreshold) {
+                            crossedThreshold = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        } else if (!nowCrossed && crossedThreshold) {
+                            crossedThreshold = false
+                        }
+                        scope.launch { offsetX.snapTo(next) }
+                    },
+                    onDragEnd = {
+                        if (removing) return@detectHorizontalDragGestures
+                        val maxDrag = cardWidthPx.coerceAtLeast(1f)
+                        if (abs(offsetX.value) >= maxDrag * thresholdFraction) {
+                            removing = true
+                            val target = sign(offsetX.value).let { if (it == 0f) 1f else it } * maxDrag
+                            scope.launch {
+                                offsetX.animateTo(target, animationSpec = tween(170))
+                                onSwipeRemove()
+                            }
+                        } else {
+                            scope.launch {
+                                offsetX.animateTo(
+                                    0f,
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                                )
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        if (removing) return@detectHorizontalDragGestures
+                        scope.launch {
+                            offsetX.animateTo(
+                                0f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                            )
+                        }
+                    }
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    alpha = (1f - (progress * 0.45f)).coerceIn(0.45f, 1f)
+                }
+                .then(dragModifier)
+        ) {
             QueueRow(
                 item = item,
                 onClick = onClick,
                 onMoreClick = onMoreClick
             )
         }
-    )
+    }
 }
 
 @Composable

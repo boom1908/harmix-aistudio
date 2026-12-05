@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.QueueMusic
@@ -180,6 +182,100 @@ fun PlaylistSongOptionsSheet(
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(start = 16.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Tailored options sheet for a song that is ALREADY in the playback queue.
+ * Omits redundant "Add to Queue" and only shows queue-relevant actions:
+ * Add to Playlist, Like/Unlike, Move to Play Next (when not current/already next),
+ * Share, and Remove from Queue.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QueueSongOptionsSheet(
+    item: StreamItem,
+    isGuest: Boolean,
+    isLiked: Boolean,
+    canMoveToNext: Boolean,
+    canRemove: Boolean,
+    onDismiss: () -> Unit,
+    onAddToPlaylistRequest: (StreamItem) -> Unit,
+    onToggleLike: (StreamItem) -> Unit,
+    onMoveToNext: () -> Unit,
+    onRemoveFromQueue: () -> Unit
+) {
+    val context = LocalContext.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = com.boom.harmix.ui.theme.Charcoal
+    ) {
+        Column(modifier = Modifier.padding(bottom = 24.dp)) {
+            Text(
+                text = item.title,
+                color = Bone,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+            )
+
+            if (!isGuest) {
+                OptionRow(
+                    icon = Icons.Filled.PlaylistAdd,
+                    label = "Add to Playlist",
+                    onClick = { onAddToPlaylistRequest(item); onDismiss() }
+                )
+                OptionRow(
+                    icon = if (isLiked) androidx.compose.material.icons.Icons.Filled.Favorite
+                    else androidx.compose.material.icons.Icons.Filled.FavoriteBorder,
+                    label = if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs",
+                    onClick = { onToggleLike(item); onDismiss() }
+                )
+            }
+
+            if (canMoveToNext) {
+                OptionRow(
+                    icon = Icons.Filled.PlaylistPlay,
+                    label = "Move to Play Next",
+                    onClick = { onMoveToNext(); onDismiss() }
+                )
+            }
+
+            OptionRow(
+                icon = Icons.Filled.Share,
+                label = "Share",
+                onClick = {
+                    copyLinkToClipboard(context, item.url)
+                    onDismiss()
+                }
+            )
+
+            if (canRemove) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onRemoveFromQueue()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "Remove from queue",
+                        tint = EmberRed
+                    )
+                    Text(
+                        text = "Remove from Queue",
+                        color = EmberRed,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+                }
             }
         }
     }

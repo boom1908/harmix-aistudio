@@ -225,6 +225,7 @@ class MainActivity : ComponentActivity() {
                         onSeekTo = { positionMs -> mediaController?.seekTo(positionMs) },
                         onQueueItemClick = { index -> mediaController?.seekTo(index, 0L) },
                         onQueueItemRemove = ::removeQueueItem,
+                        onMoveQueueItemToNext = ::moveQueueItemToNext,
                         isLoadingMoreQueue = isLoadingMoreQueue,
                         onLoadMoreQueue = { maybeExtendQueue(force = true) },
                         playlistDialogTarget = playlistDialogTarget,
@@ -883,6 +884,23 @@ class MainActivity : ComponentActivity() {
             val remainingUpcoming = controller.mediaItemCount - 1 - controller.currentMediaItemIndex
             if (remainingUpcoming <= 2 && controller.mediaItemCount > 0) {
                 maybeExtendQueue(force = false)
+            }
+        }
+    }
+
+    private fun moveQueueItemToNext(fromIndex: Int) {
+        mediaController?.let { controller ->
+            val currentIndex = controller.currentMediaItemIndex
+            if (fromIndex !in 0 until controller.mediaItemCount || fromIndex == currentIndex) return@let
+            val targetIndex = if (fromIndex < currentIndex) {
+                currentIndex
+            } else {
+                (currentIndex + 1).coerceAtMost(controller.mediaItemCount - 1)
+            }
+            if (fromIndex != targetIndex) {
+                controller.moveMediaItem(fromIndex, targetIndex)
+                refreshQueueState()
+                Toast.makeText(this, "Moved to play next", Toast.LENGTH_SHORT).show()
             }
         }
     }

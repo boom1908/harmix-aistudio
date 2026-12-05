@@ -121,6 +121,9 @@ fun FullScreenPlayerScreen(
     onAddCurrentTrackToPlaylistRequest: () -> Unit,
     onQueueItemClick: (index: Int) -> Unit,
     onQueueItemRemove: (index: Int) -> Unit,
+    onMoveQueueItemToNext: (index: Int) -> Unit = {},
+    likedUrls: Set<String> = emptySet(),
+    onToggleLikeForItem: (com.boom.harmix.extractor.StreamItem) -> Unit = {},
     isLoadingMoreQueue: Boolean = false,
     onLoadMoreQueue: () -> Unit = {},
     onPlayNext: (com.boom.harmix.extractor.StreamItem) -> Unit = {},
@@ -700,13 +703,14 @@ fun FullScreenPlayerScreen(
             QueueBottomSheet(
                 queueItems = queueItems,
                 isGuest = isGuest,
+                likedUrls = likedUrls,
                 isLoadingMore = isLoadingMoreQueue,
                 onDismiss = { showQueueSheet = false },
                 onItemClick = onQueueItemClick,
                 onRemoveItem = onQueueItemRemove,
+                onMoveToNext = onMoveQueueItemToNext,
                 onLoadMore = onLoadMoreQueue,
-                onPlayNext = onPlayNext,
-                onAddToQueue = onAddToQueue,
+                onToggleLike = onToggleLikeForItem,
                 onAddToPlaylistRequest = onAddToPlaylistRequest
             )
         }
