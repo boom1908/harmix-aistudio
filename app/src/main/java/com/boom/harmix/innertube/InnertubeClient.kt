@@ -56,8 +56,179 @@ class InnertubeClient @Inject constructor(
     @Volatile
     private var cachedAnonVisitorData: String? = sessionStore.anonymousVisitorData()
 
+    @Volatile
+    private var delegationRejectedForCookie: String? = null
+
     val isSignedIn: Boolean
         get() = sessionStore.current?.isSignedIn == true
+
+    data class ResolvedAudioStream(
+        val url: String,
+        val durationSeconds: Int?,
+        val userAgent: String,
+        val clientName: String
+    )
+
+    /**
+     * Resolves a direct playable audio stream URL using YouTube's cipher-free InnerTube
+     * player clients (`ANDROID_VR`, `IOS`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`) in pure Kotlin.
+     * Verifies the URL responds 200/206 with a tiny 2-byte range probe so ExoPlayer never hits 403.
+     */
+    fun resolveAudioStreamBlocking(videoId: String): ResolvedAudioStream? {
+        if (videoId.isBlank()) return null
+        val locale = Locale.getDefault()
+        val hl = locale.language.ifBlank { "en" }
+        val gl = locale.country.ifBlank { "US" }
+        val visitorData = sessionStore.current?.visitorData ?: cachedAnonVisitorData
+
+        for (profile in AUDIO_PLAYER_CLIENTS) {
+            try {
+                val payload = buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", profile.clientName)
+                            put("clientVersion", profile.clientVersion)
+                            put("hl", hl)
+                            put("gl", gl)
+                            if (!profile.deviceMake.isNullOrBlank()) put("deviceMake", profile.deviceMake)
+                            if (!profile.deviceModel.isNullOrBlank()) put("deviceModel", profile.deviceModel)
+                            if (!profile.osName.isNullOrBlank()) put("osName", profile.osName)
+                            if (!profile.osVersion.isNullOrBlank()) put("osVersion", profile.osVersion)
+                            if (profile.androidSdkVersion != null) put("androidSdkVersion", profile.androidSdkVersion)
+                            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
+                        }
+                        if (profile.isEmbedded) {
+                            putJsonObject("thirdParty") {
+                                put("embedUrl", "https://www.youtube.com/")
+                            }
+                        }
+                    }
+                    put("videoId", videoId)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                }
+
+                val reqBuilder = Request.Builder()
+                    .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .header("User-Agent", profile.userAgent)
+                    .header("X-YouTube-Client-Name", profile.clientIdHeader)
+                    .header("X-YouTube-Client-Version", profile.clientVersion)
+                    .header("Accept-Language", acceptLanguageHeader())
+                if (!visitorData.isNullOrBlank()) {
+                    reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+                }
+
+                val respJson = http.newCall(reqBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        AppLogger.w(TAG, "Audio player ${profile.clientName} HTTP ${resp.code} for $videoId")
+                        return@use null
+                    }
+                    val raw = resp.body?.string().orEmpty()
+                    if (raw.isBlank()) return@use null
+                    json.parseToJsonElement(raw).jsonObject
+                } ?: continue
+
+                val status = respJson["playabilityStatus"]?.jsonObject
+                    ?.get("status")?.jsonPrimitive?.contentOrNull
+                if (status != "OK") {
+                    val reason = respJson["playabilityStatus"]?.jsonObject
+                        ?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    AppLogger.w(TAG, "Audio player ${profile.clientName} status=$status ($reason) for $videoId")
+                    continue
+                }
+
+                val durationSec = respJson["videoDetails"]?.jsonObject
+                    ?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+
+                val streamingData = respJson["streamingData"]?.jsonObject ?: continue
+                val adaptiveFormats = streamingData["adaptiveFormats"] as? kotlinx.serialization.json.JsonArray
+                val muxedFormats = streamingData["formats"] as? kotlinx.serialization.json.JsonArray
+
+                val bestUrl = pickBestDirectAudioUrl(adaptiveFormats)
+                    ?: pickBestDirectAudioUrl(muxedFormats)
+                    ?: streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
+
+                if (bestUrl.isNullOrBlank()) {
+                    AppLogger.w(TAG, "Audio player ${profile.clientName} returned no direct URL for $videoId")
+                    continue
+                }
+
+                // Verify the resolved URL actually serves bytes (not 403) before handing it to ExoPlayer
+                if (!bestUrl.contains(".m3u8") && !verifyStreamUrlPlayable(bestUrl, profile.userAgent)) {
+                    AppLogger.w(TAG, "Audio player ${profile.clientName} URL failed probe for $videoId; trying next")
+                    continue
+                }
+
+                AppLogger.i(TAG, "Resolved audio for $videoId via ${profile.clientName}")
+                return ResolvedAudioStream(
+                    url = bestUrl,
+                    durationSeconds = durationSec,
+                    userAgent = profile.userAgent,
+                    clientName = profile.clientName
+                )
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Audio player ${profile.clientName} error for $videoId: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    private fun pickBestDirectAudioUrl(formats: kotlinx.serialization.json.JsonArray?): String? {
+        if (formats == null) return null
+        var bestUrl: String? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (el in formats) {
+            val obj = el as? JsonObject ?: continue
+            val url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: continue
+            val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
+            val isAudioOnly = mime.startsWith("audio/")
+            val bitrate = obj["averageBitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                ?: obj["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                ?: 0
+            val itag = obj["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+
+            // Prefer direct audio-only m4a (140/141) & webm/opus (251/250/249) at clean bitrates
+            var score = bitrate / 1_000
+            if (isAudioOnly) score += 10_000
+            if (mime.contains("audio/mp4") || itag == 140 || itag == 141) score += 2_000
+            if (mime.contains("audio/webm") && mime.contains("opus")) score += 1_800
+
+            if (score > bestScore) {
+                bestScore = score
+                bestUrl = url
+            }
+        }
+        return bestUrl
+    }
+
+    private fun verifyStreamUrlPlayable(url: String, userAgent: String): Boolean {
+        return runCatching {
+            val probeReq = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=0-1")
+                .build()
+            http.newCall(probeReq).execute().use { resp ->
+                resp.code == 200 || resp.code == 206
+            }
+        }.getOrDefault(false)
+    }
+
+    private data class AudioPlayerProfile(
+        val clientName: String,
+        val clientVersion: String,
+        val clientIdHeader: String,
+        val userAgent: String,
+        val deviceMake: String? = null,
+        val deviceModel: String? = null,
+        val osName: String? = null,
+        val osVersion: String? = null,
+        val androidSdkVersion: Int? = null,
+        val isEmbedded: Boolean = false
+    )
 
     suspend fun fetchSessionScope(cookie: String): YtMusicSession? = withContext(Dispatchers.IO) {
         networkMonitor.requireOnline()
@@ -316,24 +487,30 @@ class InnertubeClient @Inject constructor(
     ): JsonObject = withContext(Dispatchers.IO) {
         networkMonitor.requireOnline()
         val session = if (useAuth) sessionStore.current?.takeIf { it.isSignedIn } else null
+        val shouldTryDelegation = session != null &&
+            !session.pageId.isNullOrBlank() &&
+            delegationRejectedForCookie != session.cookie
+
         try {
             executePostMusic(
                 endpoint = endpoint,
                 queryParams = queryParams,
                 session = session,
-                includeDelegatedPage = true,
+                includeDelegatedPage = shouldTryDelegation,
                 buildBody = buildBody
             )
         } catch (e: InnerTubeHttpException) {
-            if (session != null && !session.pageId.isNullOrBlank() && (e.code == 500 || e.code == 400)) {
-                AppLogger.w(TAG, "InnerTube $endpoint HTTP ${e.code} with pageId; retrying without delegation")
-                executePostMusic(
+            if (shouldTryDelegation && session != null && (e.code == 500 || e.code == 400)) {
+                AppLogger.w(TAG, "InnerTube $endpoint HTTP ${e.code} with pageId; switching session to direct auth")
+                val retryResult = executePostMusic(
                     endpoint = endpoint,
                     queryParams = queryParams,
                     session = session,
                     includeDelegatedPage = false,
                     buildBody = buildBody
                 )
+                delegationRejectedForCookie = session.cookie
+                retryResult
             } else {
                 throw e
             }
@@ -510,5 +687,36 @@ class InnertubeClient @Inject constructor(
         private val CONFIG_SESSION_INDEX = Regex(""""SESSION_INDEX"\s*:\s*"?(\d+)""")
         private val CONFIG_VISITOR_DATA = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
         private val CONFIG_CLIENT_VERSION = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
+
+        private val AUDIO_PLAYER_CLIENTS = listOf(
+            AudioPlayerProfile(
+                clientName = "ANDROID_VR",
+                clientVersion = "1.61.48",
+                clientIdHeader = "28",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                osName = "Android",
+                osVersion = "12L",
+                androidSdkVersion = 32
+            ),
+            AudioPlayerProfile(
+                clientName = "IOS",
+                clientVersion = "20.10.4",
+                clientIdHeader = "5",
+                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82"
+            ),
+            AudioPlayerProfile(
+                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                clientVersion = "2.0",
+                clientIdHeader = "85",
+                userAgent = WEB_USER_AGENT,
+                isEmbedded = true
+            )
+        )
     }
 }

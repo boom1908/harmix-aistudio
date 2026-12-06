@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.extractor.YtDlpRepository
 import com.boom.harmix.widget.NowPlayingWidget
 import com.boom.harmix.widget.NowPlayingWidgetState
@@ -141,6 +142,7 @@ class HarmixPlaybackService : MediaLibraryService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "Playback error", error)
+                AppLogger.e(TAG, "ExoPlayer error (${error.errorCodeName}): ${error.cause?.message ?: error.message}", error)
                 audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
                 // A single unplayable track shouldn't kill the whole queue.
                 if (player.hasNextMediaItem()) {
@@ -175,7 +177,13 @@ class HarmixPlaybackService : MediaLibraryService() {
         val source = Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
         return try {
             val result = ytDlpRepository.getAudioStreamUrlBlocking(source)
-            dataSpec.withUri(result.url.toUri())
+            val builder = dataSpec.buildUpon().setUri(result.url.toUri())
+            if (!result.userAgent.isNullOrBlank()) {
+                val headers = HashMap(dataSpec.httpRequestHeaders)
+                headers["User-Agent"] = result.userAgent
+                builder.setHttpRequestHeaders(headers)
+            }
+            builder.build()
         } catch (e: Exception) {
             throw IOException(e.message ?: "Could not resolve audio stream", e)
         }

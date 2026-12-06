@@ -1,6 +1,9 @@
 package com.boom.harmix.extractor
 
 import android.util.Log
+import com.boom.harmix.diagnostics.AppLogger
+import com.boom.harmix.innertube.InnertubeClient
+import com.boom.harmix.innertube.extractVideoIdFromUrl
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,11 +14,14 @@ import javax.inject.Singleton
 
 data class AudioStreamResult(
     val url: String,
-    val durationSeconds: Int?
+    val durationSeconds: Int?,
+    val userAgent: String? = null
 )
 
 @Singleton
-class YtDlpRepository @Inject constructor() {
+class YtDlpRepository @Inject constructor(
+    private val innertubeClient: InnertubeClient
+) {
 
     private data class CacheEntry(val result: AudioStreamResult, val expiresAtMillis: Long)
 
@@ -29,11 +35,36 @@ class YtDlpRepository @Inject constructor() {
         }
 
         val started = System.currentTimeMillis()
-        val module = Python.getInstance().getModule("harmix_engine")
+        val videoId = extractVideoId(videoIdOrUrl)
+
+        // 1. Primary path: Pure Kotlin InnerTube player resolver (ANDROID_VR -> IOS -> TV_EMBEDDED).
+        // Instant on cold start (no Python init wait) and immune to yt-dlp web player regressions.
+        if (videoId != null) {
+            val direct = runCatching {
+                innertubeClient.resolveAudioStreamBlocking(videoId)
+            }.onFailure { err ->
+                AppLogger.w(TAG, "InnerTube audio resolve error for $videoId: ${err.message}")
+            }.getOrNull()
+
+            if (direct != null) {
+                val result = AudioStreamResult(
+                    url = direct.url,
+                    durationSeconds = direct.durationSeconds,
+                    userAgent = direct.userAgent
+                )
+                cache[videoIdOrUrl] = CacheEntry(result, System.currentTimeMillis() + CACHE_TTL_MS)
+                Log.d(TAG, "Resolved $videoId via ${direct.clientName} in ${System.currentTimeMillis() - started}ms")
+                return result
+            }
+        }
+
+        // 2. Secondary fallback: Python yt-dlp extractor (only if InnerTube player clients didn't return a stream)
         val raw = try {
+            val module = Python.getInstance().getModule("harmix_engine")
             module.callAttr("get_audio_url", videoIdOrUrl).toString()
         } catch (e: Exception) {
             Log.e(TAG, "Extraction failed for $videoIdOrUrl", e)
+            AppLogger.e(TAG, "Extraction failed for $videoIdOrUrl: ${e.message}", e)
             throw RuntimeException("Couldn't load this song: ${e.message}", e)
         }
 
@@ -50,7 +81,7 @@ class YtDlpRepository @Inject constructor() {
         }
 
         cache[videoIdOrUrl] = CacheEntry(result, System.currentTimeMillis() + CACHE_TTL_MS)
-        Log.d(TAG, "Resolved $videoIdOrUrl in ${System.currentTimeMillis() - started}ms")
+        Log.d(TAG, "Resolved $videoIdOrUrl via yt-dlp in ${System.currentTimeMillis() - started}ms")
         return result
     }
 
@@ -64,6 +95,15 @@ class YtDlpRepository @Inject constructor() {
         runCatching { getAudioStreamUrlBlocking(videoIdOrUrl) }
             .onFailure { Log.w(TAG, "Prefetch failed for $videoIdOrUrl: ${it.message}") }
         Unit
+    }
+
+    private fun extractVideoId(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        if (!trimmed.contains("/") && !trimmed.contains("?") && trimmed.length in 8..20) {
+            return trimmed
+        }
+        return extractVideoIdFromUrl(trimmed)
     }
 
     private companion object {

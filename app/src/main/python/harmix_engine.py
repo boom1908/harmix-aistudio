@@ -27,20 +27,19 @@ _BASE_OPTS = {
     "format": "bestaudio[ext=m4a]/bestaudio/best",
 }
 
-# Fast path: the android_music client returns audio-only formats without
-# needing the (slow) web page download or JS player signature work.
+# Fast path: cipher-free mobile/VR clients that don't require webpage JS execution.
 _FAST_EXTRACTOR_ARGS = {
     "youtube": {
-        "player_client": ["android_music", "android"],
-        "player_skip": ["configs", "webpage"],
+        "player_client": ["android_vr", "ios"],
+        "player_skip": ["webpage"],
         "skip": ["hls", "dash", "translated_subs"],
     }
 }
 
-# Fallback: default clients, used only when the fast path fails.
+# Fallback: embedded TV & mobile clients (avoids web player_ytcfg bug in yt-dlp).
 _SAFE_EXTRACTOR_ARGS = {
     "youtube": {
-        "player_client": ["web", "android"],
+        "player_client": ["tv_embedded", "mweb"],
     }
 }
 
