@@ -23,7 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -273,7 +273,10 @@ fun LibraryScreen(
                             )
                         }
                     } else {
-                        items(ytMusicPlaylists, key = { it.browseId }) { card ->
+                        itemsIndexed(
+                            ytMusicPlaylists,
+                            key = { idx, card -> "${card.browseId}_$idx" }
+                        ) { _, card ->
                             YtMusicPlaylistGridCard(card) {
                                 onOpenRemotePlaylist(card.browseId, card.title, card.thumbnailUrl)
                             }
@@ -382,7 +385,10 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(subscribedArtists, key = { it.browseId }) { artist ->
+                        itemsIndexed(
+                            subscribedArtists,
+                            key = { idx, artist -> "${artist.browseId}_$idx" }
+                        ) { _, artist ->
                             SubscribedArtistGridCard(artist) {
                                 onOpenArtist(
                                     ArtistUi(

@@ -64,7 +64,10 @@ data class ExploreMoodCard(
     val title: String,
     val subtitle: String,
     val query: String,
-    val accentIndex: Int = 0
+    val accentIndex: Int = 0,
+    val browseId: String? = null,
+    val params: String? = null,
+    val playlistBrowseId: String? = null
 )
 
 data class ExploreFeedData(

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -94,7 +95,10 @@ fun PlaylistSelectionDialog(
                 Column {
                     if (useYtMusic && availableYt.isNotEmpty()) {
                         LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
-                            items(availableYt, key = { it.browseId }) { playlist ->
+                            itemsIndexed(
+                                availableYt,
+                                key = { idx, playlist -> "${playlist.browseId}_$idx" }
+                            ) { _, playlist ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

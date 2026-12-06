@@ -717,71 +717,106 @@ class InnertubeRepository @Inject constructor(
             .take(limit)
     }
 
+    private val moodPlaylistCache = java.util.concurrent.ConcurrentHashMap<String, YtMusicPlaylistCard>()
+
     suspend fun getCachedExploreFeed(): ExploreFeedData? = cacheStore.readExplore()
 
     suspend fun getExploreFeed(forceRefresh: Boolean = false): ExploreFeedData = coroutineScope {
         val cached = cacheStore.readExplore()
-        if (!forceRefresh && cached != null && cacheStore.isFresh(cached.cachedAtMs, YtMusicCacheStore.EXPLORE_TTL_MS)) {
+        if (!forceRefresh && cached != null && cached.moodCards.isNotEmpty() &&
+            cacheStore.isFresh(cached.cachedAtMs, YtMusicCacheStore.EXPLORE_TTL_MS)
+        ) {
             return@coroutineScope cached
         }
 
-        val playlistQueries = listOf(
-            "Top Tamil Hits playlist",
-            "Malayalam Chill Hits playlist",
-            "Telugu Trending Hits playlist",
-            "Kannada Top Hits playlist",
-            "Global Pop & Chill Mix playlist"
-        )
-        val newReleaseQueries = listOf(
-            "New Tamil songs 2026 official audio",
-            "New Malayalam songs 2026 official audio",
-            "New Telugu songs 2026 official audio",
-            "New English pop songs 2026 official audio"
-        )
-        val chartQueries = listOf(
-            "Anirudh A R Rahman Sushin Shyam hits",
-            "Trending South Indian hits 2026",
-            "Global Top Charts 2026"
-        )
-
-        val playlistsDef = playlistQueries.map { q ->
-            async { runCatching { searchPlaylists(q, limit = 4) }.getOrDefault(emptyList()) }
-        }
-        val releasesDef = newReleaseQueries.map { q ->
-            async { runCatching { searchSongs(q, limit = 6) }.getOrDefault(emptyList()) }
-        }
-        val chartsDef = chartQueries.map { q ->
-            async { runCatching { searchSongs(q, limit = 6) }.getOrDefault(emptyList()) }
-        }
-
-        val playlists = interleaveLists(playlistsDef.awaitAll())
-            .distinctBy { it.playlistId }
+        // Fetch YouTube Music's real Moods & Genres hub (BitChord-style FEmusic_moods_and_genres)
+        val remoteMoods = runCatching {
+            val json = client.browse("FEmusic_moods_and_genres", useAuth = isSignedIn)
+            InnertubeParser.parseMoodsAndGenres(json)
+        }.getOrDefault(emptyList())
             .filterNot { isExcludedDiscoveryText("${it.title} ${it.subtitle}") }
-            .take(14)
 
-        val releases = interleaveLists(releasesDef.awaitAll())
-            .distinctBy { it.url }
-            .filterNot { isExcludedDiscoveryText("${it.title} ${it.uploader}") }
-            .let { diversifyByArtist(it) }
-            .take(16)
-
-        val topTracks = interleaveLists(chartsDef.awaitAll())
-            .distinctBy { it.url }
-            .filterNot { isExcludedDiscoveryText("${it.title} ${it.uploader}") }
-            .let { diversifyByArtist(it) }
-            .take(16)
+        // Pair curated regional + global mood tiles with live YT Music mood/genre categories
+        val mergedMoods = buildList {
+            val seenTitles = HashSet<String>()
+            DEFAULT_EXPLORE_MOODS.forEach { card ->
+                // If YouTube Music returned a live category matching this mood, attach its browse endpoint
+                val liveMatch = remoteMoods.firstOrNull {
+                    it.title.equals(card.title, ignoreCase = true) ||
+                        it.title.contains(card.id, ignoreCase = true)
+                }
+                val enriched = if (liveMatch != null) {
+                    card.copy(browseId = liveMatch.browseId, params = liveMatch.params)
+                } else {
+                    card
+                }
+                if (seenTitles.add(enriched.title.lowercase())) {
+                    add(enriched)
+                }
+            }
+            var accent = DEFAULT_EXPLORE_MOODS.size
+            remoteMoods.forEach { remote ->
+                if (size >= 16) return@forEach
+                val lower = remote.title.lowercase()
+                if (seenTitles.add(lower)) {
+                    add(remote.copy(accentIndex = accent++ % 10))
+                }
+            }
+        }
 
         val feed = ExploreFeedData(
-            moodCards = DEFAULT_EXPLORE_MOODS,
-            featuredPlaylists = playlists,
-            newReleases = releases,
-            topTracks = topTracks,
+            moodCards = mergedMoods.ifEmpty { DEFAULT_EXPLORE_MOODS },
             cachedAtMs = System.currentTimeMillis()
         )
-        if (playlists.isNotEmpty() || releases.isNotEmpty() || topTracks.isNotEmpty()) {
-            cacheStore.saveExplore(feed)
-        }
+        cacheStore.saveExplore(feed)
         feed
+    }
+
+    /**
+     * Resolves a tapped Explore mood/genre tile directly to a curated YouTube Music playlist.
+     * Prefers the live `FEmusic_moods_and_genres_category` browse endpoint when present,
+     * falling back to curated playlist search, and caches the resolved playlist in memory.
+     */
+    suspend fun resolveMoodPlaylist(mood: ExploreMoodCard): YtMusicPlaylistCard? {
+        mood.playlistBrowseId?.takeIf { it.isNotBlank() }?.let { bid ->
+            return YtMusicPlaylistCard(
+                browseId = bid,
+                playlistId = bid.removePrefix("VL"),
+                title = mood.title,
+                subtitle = mood.subtitle
+            )
+        }
+        moodPlaylistCache[mood.id]?.let { return it }
+
+        val fromCategory = if (!mood.browseId.isNullOrBlank()) {
+            runCatching {
+                val json = client.browse(mood.browseId, params = mood.params, useAuth = isSignedIn)
+                InnertubeParser.parseCategoryPlaylists(json)
+            }.getOrDefault(emptyList())
+                .filterNot { isExcludedDiscoveryText("${it.title} ${it.subtitle}") }
+        } else {
+            emptyList()
+        }
+
+        val candidates = fromCategory.ifEmpty {
+            val searchQuery = if (mood.query.contains("playlist", ignoreCase = true)) {
+                mood.query
+            } else {
+                "${mood.query} playlist"
+            }
+            runCatching { searchPlaylists(searchQuery, limit = 10) }
+                .getOrDefault(emptyList())
+                .filterNot { isExcludedDiscoveryText("${it.title} ${it.subtitle}") }
+        }
+
+        val picked = candidates.firstOrNull {
+            it.playlistId.startsWith("RDCLAK") || it.subtitle.contains("YouTube Music", ignoreCase = true)
+        } ?: candidates.firstOrNull()
+
+        if (picked != null) {
+            moodPlaylistCache[mood.id] = picked
+        }
+        return picked
     }
 
     suspend fun resolveArtistCardsParallel(

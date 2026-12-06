@@ -240,6 +240,83 @@ object InnertubeParser {
     }
 
     /**
+     * Parses YouTube Music's real Moods & Genres hub (`browse("FEmusic_moods_and_genres")`)
+     * into clickable category cards backed by `FEmusic_moods_and_genres_category` endpoints.
+     */
+    fun parseMoodsAndGenres(root: JsonObject): List<ExploreMoodCard> {
+        val cards = mutableListOf<ExploreMoodCard>()
+        val seen = HashSet<String>()
+        val buttons = findAllObjects(root, "musicNavigationButtonRenderer")
+
+        buttons.forEachIndexed { idx, btn ->
+            val title = extractRunsText(btn["buttonText"])?.trim().orEmpty()
+            if (title.isBlank()) return@forEachIndexed
+            val browseEndpoint = btn["clickCommand"]?.jsonObject?.get("browseEndpoint")?.jsonObject
+                ?: return@forEachIndexed
+            val browseId = browseEndpoint["browseId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: return@forEachIndexed
+            val params = browseEndpoint["params"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val normalized = title.lowercase().replace(Regex("""[^a-z0-9]+"""), "_")
+            if (!seen.add(normalized)) return@forEachIndexed
+
+            cards.add(
+                ExploreMoodCard(
+                    id = "ytm_${normalized}_${idx}",
+                    title = title,
+                    subtitle = "Curated Playlist",
+                    query = "$title playlist",
+                    accentIndex = idx % 10,
+                    browseId = browseId,
+                    params = params
+                )
+            )
+        }
+        return cards
+    }
+
+    /**
+     * Parses curated playlists from a YouTube Music Mood/Genre category page
+     * (`browse("FEmusic_moods_and_genres_category", params)`).
+     */
+    fun parseCategoryPlaylists(root: JsonObject): List<YtMusicPlaylistCard> {
+        val cards = mutableListOf<YtMusicPlaylistCard>()
+        val seen = HashSet<String>()
+
+        for (item in findAllObjects(root, "musicTwoRowItemRenderer")) {
+            val browseId = item["navigationEndpoint"]?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                ?: continue
+            if (!browseId.startsWith("VL") && !browseId.startsWith("PL") && !browseId.startsWith("RD")) {
+                continue
+            }
+            val playlistId = browseId.removePrefix("VL")
+            if (playlistId == "LM" || playlistId == "SE" || !seen.add(playlistId)) continue
+            val title = extractRunsText(item["title"])?.trim().orEmpty()
+            if (title.isBlank()) continue
+            val subtitle = extractRunsText(item["subtitle"])?.trim().orEmpty()
+            val thumb = upgradeThumbnailUrl(
+                extractBestThumbnail(item["thumbnailRenderer"]) ?: extractBestThumbnail(item["thumbnail"]),
+                512
+            )
+            cards.add(
+                YtMusicPlaylistCard(
+                    browseId = if (browseId.startsWith("VL")) browseId else "VL$browseId",
+                    playlistId = playlistId,
+                    title = title,
+                    subtitle = subtitle,
+                    thumbnailUrl = thumb
+                )
+            )
+        }
+
+        for (card in parsePlaylistSearch(root)) {
+            if (seen.add(card.playlistId)) cards.add(card)
+        }
+        return cards
+    }
+
+    /**
      * Extracts playlist title, artwork, and whether the playlist is user-editable from a browse header.
      */
     fun parsePlaylistHeader(root: JsonObject): Triple<String?, String?, Boolean> {

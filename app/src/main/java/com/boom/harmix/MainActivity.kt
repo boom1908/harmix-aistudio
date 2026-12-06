@@ -46,6 +46,7 @@ import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.YtMusicPlaylistCard
 import com.boom.harmix.metadata.LyricsResult
 import com.boom.harmix.metadata.MetadataRepository
+import com.boom.harmix.playback.AudioSpectrumAnalyzer
 import com.boom.harmix.playback.HarmixPlaybackService
 import com.boom.harmix.playback.LastPlayedStore
 import com.boom.harmix.playback.QueueItemUi
@@ -94,6 +95,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var appUpdateManager: AppUpdateManager
+
+    @Inject
+    lateinit var audioSpectrumAnalyzer: AudioSpectrumAnalyzer
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
@@ -306,6 +310,7 @@ class MainActivity : ComponentActivity() {
                         sleepTimerActive = sleepTimerDeadlineMs != null || sleepAtEndOfTrackUrl != null,
                         sleepTimerRemainingMs = sleepTimerRemainingMs,
                         onCancelSleepTimer = ::cancelSleepTimer,
+                        visualizerBandsFlow = audioSpectrumAnalyzer.bands,
                         metadataRepository = metadataRepository
                     )
 

@@ -7,6 +7,7 @@ import com.boom.harmix.data.local.SearchHistoryStore
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.ArtistSearchHit
 import com.boom.harmix.innertube.ExploreFeedData
+import com.boom.harmix.innertube.ExploreMoodCard
 import com.boom.harmix.innertube.InnertubeRepository
 import com.boom.harmix.innertube.SearchSuggestionItem
 import com.boom.harmix.innertube.YtLinkTarget
@@ -66,10 +67,13 @@ class SearchViewModel @Inject constructor(
     private val _isResolvingLink = MutableStateFlow(false)
     val isResolvingLink: StateFlow<Boolean> = _isResolvingLink.asStateFlow()
 
+    private val _openingMoodId = MutableStateFlow<String?>(null)
+    val openingMoodId: StateFlow<String?> = _openingMoodId.asStateFlow()
+
     private val _exploreState = MutableStateFlow(
         ExploreUiState(
             feed = ExploreFeedData(moodCards = InnertubeRepository.DEFAULT_EXPLORE_MOODS),
-            isLoading = true
+            isLoading = false
         )
     )
     val exploreState: StateFlow<ExploreUiState> = _exploreState.asStateFlow()
@@ -86,23 +90,21 @@ class SearchViewModel @Inject constructor(
     fun refreshRemoteSearchHistory() {
         if (!innertubeRepository.isSignedIn) return
         viewModelScope.launch {
+            val dismissed = searchHistoryStore.dismissedRemote.value
             val synced = runCatching {
                 innertubeRepository.getSearchSuggestions("").filter { it.isHistory }
             }.getOrDefault(emptyList())
-            if (synced.isNotEmpty()) {
-                _remoteRecentSearches.value = synced
-            }
+                .filterNot { it.query.trim().lowercase() in dismissed }
+            _remoteRecentSearches.value = synced
         }
     }
 
     fun loadExplore(forceRefresh: Boolean = false) {
         viewModelScope.launch {
             val cached = innertubeRepository.getCachedExploreFeed()
-            if (cached != null) {
+            if (cached != null && cached.moodCards.isNotEmpty()) {
                 _exploreState.value = ExploreUiState(
-                    feed = cached.copy(
-                        moodCards = cached.moodCards.ifEmpty { InnertubeRepository.DEFAULT_EXPLORE_MOODS }
-                    ),
+                    feed = cached,
                     isLoading = forceRefresh
                 )
             } else {
@@ -115,13 +117,42 @@ class SearchViewModel @Inject constructor(
             } catch (e: OfflineException) {
                 _exploreState.value = _exploreState.value.copy(
                     isLoading = false,
-                    error = if (cached == null) "Connect to the internet to load Explore." else null
+                    error = if (cached == null) "Connect to the internet to refresh moods." else null
                 )
             } catch (e: Exception) {
                 _exploreState.value = _exploreState.value.copy(
                     isLoading = false,
-                    error = if (cached == null) (e.message ?: "Couldn't load Explore.") else null
+                    error = if (cached == null) (e.message ?: "Couldn't refresh Explore.") else null
                 )
+            }
+        }
+    }
+
+    fun openMoodPlaylist(
+        mood: ExploreMoodCard,
+        onOpen: (browseId: String, title: String, thumb: String?) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (_openingMoodId.value != null) return
+        viewModelScope.launch {
+            _openingMoodId.value = mood.id
+            try {
+                val playlist = innertubeRepository.resolveMoodPlaylist(mood)
+                if (playlist != null) {
+                    onOpen(
+                        playlist.browseId,
+                        playlist.title.ifBlank { mood.title },
+                        playlist.thumbnailUrl
+                    )
+                } else {
+                    onError("Couldn't find a curated playlist for ${mood.title}.")
+                }
+            } catch (e: OfflineException) {
+                onError(e.message ?: "You're offline.")
+            } catch (e: Exception) {
+                onError(e.message ?: "Couldn't open ${mood.title} playlist.")
+            } finally {
+                _openingMoodId.value = null
             }
         }
     }
@@ -148,9 +179,11 @@ class SearchViewModel @Inject constructor(
         suggestionJob?.cancel()
         suggestionJob = viewModelScope.launch {
             delay(180)
+            val dismissed = searchHistoryStore.dismissedRemote.value
             val fetched = runCatching {
                 innertubeRepository.getSearchSuggestions(newQuery.trim())
             }.getOrDefault(emptyList())
+                .filterNot { it.isHistory && it.query.trim().lowercase() in dismissed }
             if (_query.value == newQuery) {
                 _suggestions.value = fetched.take(8)
             }
@@ -253,10 +286,25 @@ class SearchViewModel @Inject constructor(
         searchHistoryStore.remove(term)
         val matchingRemote = _remoteRecentSearches.value.firstOrNull { it.query.equals(term, ignoreCase = true) }
         _remoteRecentSearches.value = _remoteRecentSearches.value.filterNot { it.query.equals(term, ignoreCase = true) }
+        _suggestions.value = _suggestions.value.filterNot { it.isHistory && it.query.equals(term, ignoreCase = true) }
         matchingRemote?.feedbackToken?.let { token ->
             viewModelScope.launch { innertubeRepository.removeSearchHistorySuggestion(token) }
         }
     }
 
-    fun clearHistory() = searchHistoryStore.clear()
+    fun clearHistory() {
+        val currentRemote = _remoteRecentSearches.value
+        searchHistoryStore.clear(alsoDismissRemoteTerms = currentRemote.map { it.query })
+        _remoteRecentSearches.value = emptyList()
+        _suggestions.value = _suggestions.value.filterNot { it.isHistory }
+
+        val tokens = currentRemote.mapNotNull { it.feedbackToken?.takeIf { t -> t.isNotBlank() } }
+        if (tokens.isNotEmpty()) {
+            viewModelScope.launch {
+                tokens.forEach { token ->
+                    runCatching { innertubeRepository.removeSearchHistorySuggestion(token) }
+                }
+            }
+        }
+    }
 }

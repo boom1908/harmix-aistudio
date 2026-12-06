@@ -77,8 +77,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.boom.harmix.metadata.LyricsResult
+import com.boom.harmix.playback.AudioSpectrumAnalyzer
 import com.boom.harmix.playback.QueueItemUi
 import com.boom.harmix.ui.components.Artwork
+import com.boom.harmix.ui.components.AudioVisualizer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.boom.harmix.ui.theme.Bone
 import com.boom.harmix.ui.theme.Charcoal
 import com.boom.harmix.ui.theme.GlassCardBrush
@@ -137,6 +141,7 @@ fun FullScreenPlayerScreen(
     sleepTimerActive: Boolean,
     sleepTimerRemainingMs: Long,
     onCancelSleepTimer: () -> Unit,
+    visualizerBandsFlow: StateFlow<FloatArray> = MutableStateFlow(FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)),
     onCollapse: () -> Unit,
     onDragDelta: (Float) -> Unit = {},
     onDragEnd: (velocityY: Float) -> Unit = { if (it > 800f) onCollapse() }
@@ -541,7 +546,14 @@ fun FullScreenPlayerScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(12.dp))
+
+                        AudioVisualizer(
+                            bandsFlow = visualizerBandsFlow,
+                            isPlaying = isPlaying
+                        )
+
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
 

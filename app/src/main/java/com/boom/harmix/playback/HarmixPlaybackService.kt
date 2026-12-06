@@ -1,23 +1,33 @@
+@file:OptIn(UnstableApi::class)
+
 package com.boom.harmix.playback
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.OptIn
+import androidx.core.net.toUri
+import androidx.glance.appwidget.updateAll
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.glance.appwidget.updateAll
 import com.boom.harmix.extractor.YtDlpRepository
 import com.boom.harmix.widget.NowPlayingWidget
 import com.boom.harmix.widget.NowPlayingWidgetState
@@ -40,12 +50,18 @@ import javax.inject.Inject
  * real audio stream is extracted by [ResolvingDataSource] the moment ExoPlayer starts
  * loading that item — so queueing a 200 song playlist is instant instead of running
  * yt-dlp 200 times up front. The next track is pre-resolved in the background.
+ *
+ * Also taps decoded PCM audio via [TeeAudioProcessor] into [AudioSpectrumAnalyzer] so
+ * the Now Playing visualizer reacts to the real audio stream with zero mic permissions.
  */
 @AndroidEntryPoint
 class HarmixPlaybackService : MediaLibraryService() {
 
     @Inject
     lateinit var ytDlpRepository: YtDlpRepository
+
+    @Inject
+    lateinit var audioSpectrumAnalyzer: AudioSpectrumAnalyzer
 
     private lateinit var player: ExoPlayer
     private var librarySession: MediaLibrarySession? = null
@@ -79,7 +95,22 @@ class HarmixPlaybackService : MediaLibraryService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        player = ExoPlayer.Builder(this)
+        // Tap real decoded PCM audio into AudioSpectrumAnalyzer without needing RECORD_AUDIO
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(audioSpectrumAnalyzer)))
+                    .build()
+            }
+        }
+
+        player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
@@ -88,6 +119,7 @@ class HarmixPlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                audioSpectrumAnalyzer.onPlaybackActiveChanged(isPlaying)
                 requestWidgetUpdate()
             }
 
@@ -101,11 +133,15 @@ class HarmixPlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
+                    audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
+                }
                 requestWidgetUpdate()
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "Playback error", error)
+                audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
                 // A single unplayable track shouldn't kill the whole queue.
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
@@ -139,7 +175,7 @@ class HarmixPlaybackService : MediaLibraryService() {
         val source = Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
         return try {
             val result = ytDlpRepository.getAudioStreamUrlBlocking(source)
-            dataSpec.withUri(Uri.parse(result.url))
+            dataSpec.withUri(result.url.toUri())
         } catch (e: Exception) {
             throw IOException(e.message ?: "Could not resolve audio stream", e)
         }
@@ -170,6 +206,7 @@ class HarmixPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        audioSpectrumAnalyzer.reset()
         widgetUpdateJob?.cancel()
         librarySession?.run {
             player.release()
@@ -229,7 +266,7 @@ class HarmixPlaybackService : MediaLibraryService() {
         fun MediaItem.withPlaceholderUri(): MediaItem {
             val source = requestMetadata.mediaUri?.toString() ?: mediaId
             return buildUpon()
-                .setUri(Uri.parse("$HARMIX_SCHEME://${Uri.encode(source)}"))
+                .setUri("$HARMIX_SCHEME://${Uri.encode(source)}".toUri())
                 .build()
         }
     }

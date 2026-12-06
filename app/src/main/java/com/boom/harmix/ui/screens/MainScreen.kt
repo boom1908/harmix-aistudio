@@ -91,7 +91,10 @@ import com.boom.harmix.ui.theme.Ivory
 import com.boom.harmix.ui.theme.PureBlack
 import com.boom.harmix.ui.theme.Slate
 import com.boom.harmix.ui.theme.SoftGrey
+import com.boom.harmix.playback.AudioSpectrumAnalyzer
 import com.boom.harmix.ui.viewmodel.NetworkViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -170,6 +173,7 @@ fun MainScreen(
     onCreatePlaylistForTarget: (name: String) -> Unit,
     onSelectYtPlaylistForTarget: (playlistId: String) -> Unit = {},
     onCreateYtPlaylistForTarget: (name: String) -> Unit = {},
+    visualizerBandsFlow: StateFlow<FloatArray> = MutableStateFlow(FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)),
     metadataRepository: com.boom.harmix.metadata.MetadataRepository? = null
 ) {
     when (val session = sessionState) {
@@ -436,6 +440,7 @@ fun MainScreen(
                     sleepTimerActive = sleepTimerActive,
                     sleepTimerRemainingMs = sleepTimerRemainingMs,
                     onCancelSleepTimer = onCancelSleepTimer,
+                    visualizerBandsFlow = visualizerBandsFlow,
                     onCollapse = { collapsePlayer() },
                     onDragDelta = { deltaY ->
                         val next = (sheetProgress.value - deltaY / fullHeightPx).coerceIn(0f, 1f)

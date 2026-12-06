@@ -139,14 +139,20 @@ data class CachedExploreMoodDto(
     val title: String,
     val subtitle: String,
     val query: String,
-    val accentIndex: Int = 0
+    val accentIndex: Int = 0,
+    val browseId: String? = null,
+    val params: String? = null,
+    val playlistBrowseId: String? = null
 ) {
     fun toModel(): ExploreMoodCard = ExploreMoodCard(
         id = id,
         title = title,
         subtitle = subtitle,
         query = query,
-        accentIndex = accentIndex
+        accentIndex = accentIndex,
+        browseId = browseId,
+        params = params,
+        playlistBrowseId = playlistBrowseId
     )
 
     companion object {
@@ -155,7 +161,10 @@ data class CachedExploreMoodDto(
             title = card.title,
             subtitle = card.subtitle,
             query = card.query,
-            accentIndex = card.accentIndex
+            accentIndex = card.accentIndex,
+            browseId = card.browseId,
+            params = card.params,
+            playlistBrowseId = card.playlistBrowseId
         )
     }
 }

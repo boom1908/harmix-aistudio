@@ -1,5 +1,6 @@
 package com.boom.harmix.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,7 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -113,20 +115,25 @@ fun SearchScreen(
     val remoteRecentSearches by viewModel.remoteRecentSearches.collectAsStateWithLifecycle()
     val detectedLink by viewModel.detectedLink.collectAsStateWithLifecycle()
     val isResolvingLink by viewModel.isResolvingLink.collectAsStateWithLifecycle()
+    val openingMoodId by viewModel.openingMoodId.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
     val bottomOverlayPadding = LocalBottomOverlayPadding.current
     var optionsSheetTarget by remember { mutableStateOf<StreamItem?>(null) }
 
-    val mergedRecentSearches = remember(remoteRecentSearches, searchHistory) {
+    // Local Harmix searches appear first for instant updates, followed by synced YT Music history
+    val mergedRecentSearches = remember(searchHistory, remoteRecentSearches) {
         val seen = LinkedHashSet<String>()
         val result = ArrayList<String>()
-        remoteRecentSearches.forEach {
-            val key = it.query.trim().lowercase()
-            if (key.isNotEmpty() && seen.add(key)) result += it.query.trim()
-        }
         searchHistory.forEach {
-            val key = it.trim().lowercase()
-            if (key.isNotEmpty() && seen.add(key)) result += it.trim()
+            val clean = it.trim()
+            val key = clean.lowercase()
+            if (key.isNotEmpty() && seen.add(key)) result += clean
+        }
+        remoteRecentSearches.forEach {
+            val clean = it.query.trim()
+            val key = clean.lowercase()
+            if (key.isNotEmpty() && seen.add(key)) result += clean
         }
         result.take(10)
     }
@@ -264,8 +271,7 @@ fun SearchScreen(
                 ExploreUnderSearchContent(
                     exploreState = exploreState,
                     searchHistory = mergedRecentSearches,
-                    isGuest = isGuest,
-                    likedUrls = likedUrls,
+                    openingMoodId = openingMoodId,
                     bottomPadding = bottomOverlayPadding + 24.dp,
                     onSelectHistory = { term ->
                         focusManager.clearFocus()
@@ -275,13 +281,17 @@ fun SearchScreen(
                     onClearHistory = viewModel::clearHistory,
                     onSelectMood = { mood ->
                         focusManager.clearFocus()
-                        viewModel.runSearch(mood.query)
+                        viewModel.openMoodPlaylist(
+                            mood = mood,
+                            onOpen = { browseId, title, thumb ->
+                                onOpenRemotePlaylist(browseId, title, thumb)
+                            },
+                            onError = { msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        )
                     },
-                    onRefreshExplore = { viewModel.loadExplore(forceRefresh = true) },
-                    onOpenRemotePlaylist = onOpenRemotePlaylist,
-                    onPlayQueue = onPlayQueue,
-                    onToggleLike = onToggleLike,
-                    onMoreTrack = { optionsSheetTarget = it }
+                    onRefreshExplore = { viewModel.loadExplore(forceRefresh = true) }
                 )
             }
 
@@ -330,7 +340,10 @@ fun SearchScreen(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    items(state.artists, key = { it.browseId }) { artist ->
+                                    itemsIndexed(
+                                        state.artists,
+                                        key = { idx, artist -> "${artist.browseId}_$idx" }
+                                    ) { _, artist ->
                                         SearchArtistBubble(artist) {
                                             onOpenArtist(
                                                 ArtistUi(
@@ -359,7 +372,10 @@ fun SearchScreen(
                                     contentPadding = PaddingValues(horizontal = 20.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(state.playlists, key = { it.playlistId }) { pl ->
+                                    itemsIndexed(
+                                        state.playlists,
+                                        key = { idx, pl -> "${pl.playlistId}_$idx" }
+                                    ) { _, pl ->
                                         ExplorePlaylistCard(pl) {
                                             onOpenRemotePlaylist(pl.browseId, pl.title, pl.thumbnailUrl)
                                         }
@@ -379,7 +395,10 @@ fun SearchScreen(
                                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                                 )
                             }
-                            items(state.items, key = { it.url }) { item ->
+                            itemsIndexed(
+                                state.items,
+                                key = { idx, item -> "${item.url}_$idx" }
+                            ) { _, item ->
                                 TrackRow(
                                     title = item.title,
                                     subtitle = item.uploader,
@@ -544,18 +563,13 @@ private fun SearchSuggestionRow(
 private fun ExploreUnderSearchContent(
     exploreState: ExploreUiState,
     searchHistory: List<String>,
-    isGuest: Boolean,
-    likedUrls: Set<String>,
+    openingMoodId: String?,
     bottomPadding: Dp,
     onSelectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
     onSelectMood: (ExploreMoodCard) -> Unit,
-    onRefreshExplore: () -> Unit,
-    onOpenRemotePlaylist: (browseId: String, title: String, thumb: String?) -> Unit,
-    onPlayQueue: (List<StreamItem>, Int) -> Unit,
-    onToggleLike: (StreamItem) -> Unit,
-    onMoreTrack: (StreamItem) -> Unit
+    onRefreshExplore: () -> Unit
 ) {
     val feed = exploreState.feed
     LazyColumn(
@@ -564,7 +578,7 @@ private fun ExploreUnderSearchContent(
     ) {
         // Compact recent searches strip above Explore (if any exist)
         if (searchHistory.isNotEmpty()) {
-            item {
+            item(key = "recent_searches_strip") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -581,17 +595,22 @@ private fun ExploreUnderSearchContent(
                         text = "Clear",
                         color = SunsetGold,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(onClick = onClearHistory)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("search_clear_history_button")
                     )
                 }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(searchHistory.take(8), key = { it }) { term ->
+                    itemsIndexed(
+                        searchHistory.take(10),
+                        key = { idx, term -> "${term.lowercase()}_$idx" }
+                    ) { _, term ->
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
@@ -620,10 +639,10 @@ private fun ExploreUnderSearchContent(
                                 contentDescription = "Remove $term",
                                 tint = SoftGrey,
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(18.dp)
                                     .clip(CircleShape)
                                     .clickable { onRemoveHistory(term) }
-                                    .padding(1.dp)
+                                    .padding(2.dp)
                             )
                         }
                     }
@@ -633,7 +652,7 @@ private fun ExploreUnderSearchContent(
         }
 
         // Main "Explore" section heading
-        item {
+        item(key = "explore_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -649,7 +668,7 @@ private fun ExploreUnderSearchContent(
                         fontWeight = FontWeight.Black
                     )
                     Text(
-                        text = "Moods, new drops & curated mixes",
+                        text = "Tap any mood or genre to open a curated playlist",
                         color = SoftGrey,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -682,9 +701,12 @@ private fun ExploreUnderSearchContent(
             }
         }
 
-        // 2-column Moods & Genres card grid (chunked inside LazyColumn for smooth single scroll)
+        // 2-column Moods & Genres playlist cards
         val moodRows = feed.moodCards.chunked(2)
-        items(moodRows, key = { row -> row.joinToString("_") { it.id } }) { pair ->
+        itemsIndexed(
+            moodRows,
+            key = { idx, row -> "${row.joinToString("_") { it.id }}_$idx" }
+        ) { _, pair ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -694,6 +716,8 @@ private fun ExploreUnderSearchContent(
                 pair.forEach { mood ->
                     ExploreMoodTile(
                         card = mood,
+                        isOpening = openingMoodId == mood.id,
+                        enabled = openingMoodId == null,
                         modifier = Modifier.weight(1f),
                         onClick = { onSelectMood(mood) }
                     )
@@ -703,97 +727,14 @@ private fun ExploreUnderSearchContent(
                 }
             }
         }
-
-        // Featured Mixes & Playlists horizontal carousel
-        if (feed.featuredPlaylists.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "Featured Mixes & Playlists",
-                    color = Ivory,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(feed.featuredPlaylists, key = { it.playlistId }) { pl ->
-                        ExplorePlaylistCard(pl) {
-                            onOpenRemotePlaylist(pl.browseId, pl.title, pl.thumbnailUrl)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fresh Releases horizontal track shelf
-        if (feed.newReleases.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = "Fresh Releases",
-                    color = Ivory,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(feed.newReleases, key = { "rel_${it.url}" }) { track ->
-                        ExploreReleaseCard(track) {
-                            val idx = feed.newReleases.indexOf(track).coerceAtLeast(0)
-                            onPlayQueue(feed.newReleases, idx)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Top Picks vertical shelf
-        if (feed.topTracks.isNotEmpty()) {
-            item {
-                Spacer(Modifier.height(18.dp))
-                Text(
-                    text = "Charts & Top Picks",
-                    color = Ivory,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-            }
-            items(feed.topTracks, key = { "top_${it.url}" }) { track ->
-                TrackRow(
-                    title = track.title,
-                    subtitle = track.uploader,
-                    artworkUrl = track.thumbnailUrl,
-                    onClick = {
-                        val idx = feed.topTracks.indexOf(track).coerceAtLeast(0)
-                        onPlayQueue(feed.topTracks, idx)
-                    },
-                    onMoreClick = { onMoreTrack(track) },
-                    isLiked = track.url in likedUrls,
-                    onLikeClick = if (!isGuest) ({ onToggleLike(track) }) else null
-                )
-            }
-        } else if (!exploreState.error.isNullOrBlank()) {
-            item {
-                Spacer(Modifier.height(16.dp))
-                EmptyState(
-                    title = "Explore unavailable",
-                    detail = exploreState.error.orEmpty()
-                )
-            }
-        }
     }
 }
 
 @Composable
 private fun ExploreMoodTile(
     card: ExploreMoodCard,
+    isOpening: Boolean,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -801,31 +742,48 @@ private fun ExploreMoodTile(
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
-            .height(78.dp)
+            .height(82.dp)
             .clip(shape)
             .background(Brush.linearGradient(palette))
             .border(BorderStroke(1.dp, GlassSpecularBorder), shape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag("explore_mood_${card.id}"),
         contentAlignment = Alignment.CenterStart
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = card.title,
-                color = Ivory,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = card.subtitle,
-                color = Bone.copy(alpha = 0.78f),
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = card.title,
+                    color = Ivory,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isOpening) "Opening playlist…" else card.subtitle,
+                    color = Bone.copy(alpha = 0.78f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isOpening) {
+                Spacer(Modifier.width(8.dp))
+                CircularProgressIndicator(
+                    color = Ivory,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
@@ -894,49 +852,6 @@ private fun ExplorePlaylistCard(
 }
 
 @Composable
-private fun ExploreReleaseCard(
-    track: StreamItem,
-    onClick: () -> Unit
-) {
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        modifier = Modifier
-            .width(136.dp)
-            .clip(shape)
-            .background(GlassCardBrush)
-            .border(BorderStroke(1.dp, GlassSpecularBorder), shape)
-            .clickable(onClick = onClick)
-            .padding(9.dp)
-            .testTag("explore_release_${track.url.hashCode()}")
-    ) {
-        Artwork(
-            url = track.thumbnailUrl,
-            contentDescription = track.title,
-            shape = RoundedCornerShape(13.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(118.dp)
-        )
-        Text(
-            text = track.title,
-            color = Ivory,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 8.dp)
-        )
-        Text(
-            text = track.uploader.ifBlank { "Single" },
-            color = SoftGrey,
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
 private fun SearchArtistBubble(
     artist: ArtistSearchHit,
     onClick: () -> Unit
@@ -972,14 +887,14 @@ private fun SearchArtistBubble(
 }
 
 private fun moodAccentGradient(index: Int): List<Color> = when (index % 10) {
-    0 -> listOf(Color(0xFF7B2B3F), Color(0xFF26121A)) // Ruby Crimson
-    1 -> listOf(Color(0xFF1F5E5B), Color(0xFF102424)) // Deep Emerald Teal
-    2 -> listOf(Color(0xFF7C4D1E), Color(0xFF24180D)) // Warm Amber Gold
-    3 -> listOf(Color(0xFF3E3473), Color(0xFF171329)) // Royal Indigo
-    4 -> listOf(Color(0xFF214E7A), Color(0xFF0E1D2D)) // Ocean Cobalt
-    5 -> listOf(Color(0xFF2E5B45), Color(0xFF12231B)) // Sage Pine
-    6 -> listOf(Color(0xFF4E2A63), Color(0xFF1A1024)) // Midnight Plum
-    7 -> listOf(Color(0xFF833827), Color(0xFF27130F)) // Ember Terracotta
-    8 -> listOf(Color(0xFF2B4A62), Color(0xFF111C25)) // Slate Steel
-    else -> listOf(Color(0xFF6B5326), Color(0xFF211A0E)) // Burnished Ochre
+    0 -> listOf(Color(0xFF7B2B3F), Color(0xFF26121A))
+    1 -> listOf(Color(0xFF1F5E5B), Color(0xFF102424))
+    2 -> listOf(Color(0xFF7C4D1E), Color(0xFF24180D))
+    3 -> listOf(Color(0xFF3E3473), Color(0xFF171329))
+    4 -> listOf(Color(0xFF214E7A), Color(0xFF0E1D2D))
+    5 -> listOf(Color(0xFF2E5B45), Color(0xFF12231B))
+    6 -> listOf(Color(0xFF4E2A63), Color(0xFF1A1024))
+    7 -> listOf(Color(0xFF833827), Color(0xFF27130F))
+    8 -> listOf(Color(0xFF2B4A62), Color(0xFF111C25))
+    else -> listOf(Color(0xFF6B5326), Color(0xFF211A0E))
 }
