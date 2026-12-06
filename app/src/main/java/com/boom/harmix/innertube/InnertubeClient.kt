@@ -59,6 +59,12 @@ class InnertubeClient @Inject constructor(
     @Volatile
     private var delegationRejectedForCookie: String? = null
 
+    @Volatile
+    private var cachedPlayerAnonVisitorData: String? = null
+
+    private val failedAudioClients = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val cachedHlsFallbacks = java.util.concurrent.ConcurrentHashMap<String, ResolvedAudioStream>()
+
     val isSignedIn: Boolean
         get() = sessionStore.current?.isSignedIn == true
 
@@ -66,23 +72,51 @@ class InnertubeClient @Inject constructor(
         val url: String,
         val durationSeconds: Int?,
         val userAgent: String,
-        val clientName: String
+        val clientName: String,
+        val headers: Map<String, String> = mapOf("User-Agent" to userAgent),
+        val isHls: Boolean = false
     )
 
     /**
-     * Resolves a direct playable audio stream URL using YouTube's cipher-free InnerTube
-     * player clients (`ANDROID_VR`, `IOS`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`) in pure Kotlin.
-     * Verifies the URL responds 200/206 with a tiny 2-byte range probe so ExoPlayer never hits 403.
+     * Marks a player client as temporarily unhealthy (e.g., ExoPlayer hit HTTP 403 mid-stream)
+     * so subsequent resolutions skip it and immediately try the next working client.
+     */
+    fun markAudioClientFailed(clientName: String) {
+        if (clientName.isBlank()) return
+        failedAudioClients[clientName] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
+        AppLogger.w(TAG, "Demoting audio client $clientName for 10m after playback HTTP failure")
+    }
+
+    /**
+     * Resolves a verified direct progressive audio stream URL using YouTube InnerTube player
+     * clients. Keeps unauthenticated clients isolated from WEB_REMIX cookies/visitorData,
+     * passes real SAPISIDHASH cookies to TV/embedded clients when signed in, and probes each
+     * candidate with a real GET request (reading audio bytes) so ExoPlayer does not hit 403.
      */
     fun resolveAudioStreamBlocking(videoId: String): ResolvedAudioStream? {
         if (videoId.isBlank()) return null
         val locale = Locale.getDefault()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.ifBlank { "US" }
-        val visitorData = sessionStore.current?.visitorData ?: cachedAnonVisitorData
+        val session = sessionStore.current?.takeIf { it.isSignedIn }
+        val now = System.currentTimeMillis()
 
-        for (profile in AUDIO_PLAYER_CLIENTS) {
+        // Try healthy clients first, then cooled-down clients as a last resort
+        val orderedProfiles = AUDIO_PLAYER_CLIENTS.sortedBy { profile ->
+            val cooldownUntil = failedAudioClients[profile.profileId] ?: 0L
+            if (cooldownUntil > now) 1 else 0
+        }
+
+        for (profile in orderedProfiles) {
+            if (profile.requiresAuth && session == null) continue
             try {
+                val useAuth = profile.supportsCookieAuth && session != null
+                val visitorData = if (useAuth) {
+                    session?.visitorData
+                } else {
+                    cachedPlayerAnonVisitorData
+                }
+
                 val payload = buildJsonObject {
                     putJsonObject("context") {
                         putJsonObject("client") {
@@ -109,7 +143,7 @@ class InnertubeClient @Inject constructor(
                 }
 
                 val reqBuilder = Request.Builder()
-                    .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                    .url("$YOUTUBE_ORIGIN/youtubei/v1/player?prettyPrint=false")
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                     .header("User-Agent", profile.userAgent)
                     .header("X-YouTube-Client-Name", profile.clientIdHeader)
@@ -118,10 +152,21 @@ class InnertubeClient @Inject constructor(
                 if (!visitorData.isNullOrBlank()) {
                     reqBuilder.header("X-Goog-Visitor-Id", visitorData)
                 }
+                if (useAuth && session != null) {
+                    reqBuilder.header("Origin", YOUTUBE_ORIGIN)
+                    reqBuilder.header("X-Origin", YOUTUBE_ORIGIN)
+                    reqBuilder.header("Referer", "$YOUTUBE_ORIGIN/")
+                    reqBuilder.header("Cookie", session.cookie)
+                    buildAuthHeader(session.cookie, YOUTUBE_ORIGIN)?.let { auth ->
+                        reqBuilder.header("Authorization", auth)
+                    }
+                    reqBuilder.header("X-Goog-AuthUser", session.authUser)
+                    reqBuilder.header("X-YouTube-Bootstrap-Logged-In", "true")
+                }
 
                 val respJson = http.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        AppLogger.w(TAG, "Audio player ${profile.clientName} HTTP ${resp.code} for $videoId")
+                        AppLogger.w(TAG, "Audio player ${profile.profileId} HTTP ${resp.code} for $videoId")
                         return@use null
                     }
                     val raw = resp.body?.string().orEmpty()
@@ -129,12 +174,22 @@ class InnertubeClient @Inject constructor(
                     json.parseToJsonElement(raw).jsonObject
                 } ?: continue
 
+                if (!useAuth && cachedPlayerAnonVisitorData == null) {
+                    val freshVisitor = (respJson["responseContext"] as? JsonObject)
+                        ?.get("visitorData")
+                        ?.let { (it as? JsonPrimitive)?.content }
+                        ?.takeIf { it.isNotBlank() }
+                    if (freshVisitor != null) {
+                        cachedPlayerAnonVisitorData = freshVisitor
+                    }
+                }
+
                 val status = respJson["playabilityStatus"]?.jsonObject
                     ?.get("status")?.jsonPrimitive?.contentOrNull
                 if (status != "OK") {
                     val reason = respJson["playabilityStatus"]?.jsonObject
                         ?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    AppLogger.w(TAG, "Audio player ${profile.clientName} status=$status ($reason) for $videoId")
+                    AppLogger.w(TAG, "Audio player ${profile.profileId} status=$status ($reason) for $videoId")
                     continue
                 }
 
@@ -145,39 +200,137 @@ class InnertubeClient @Inject constructor(
                 val adaptiveFormats = streamingData["adaptiveFormats"] as? kotlinx.serialization.json.JsonArray
                 val muxedFormats = streamingData["formats"] as? kotlinx.serialization.json.JsonArray
 
-                val bestUrl = pickBestDirectAudioUrl(adaptiveFormats)
-                    ?: pickBestDirectAudioUrl(muxedFormats)
-                    ?: streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") }
+                val streamHeaders = buildStreamHeaders(profile, if (useAuth) session else null)
 
-                if (bestUrl.isNullOrBlank()) {
-                    AppLogger.w(TAG, "Audio player ${profile.clientName} returned no direct URL for $videoId")
+                // Save HLS manifest if present so HarmixPlaybackService can fall back to HLS if needed
+                val hlsUrl = streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.startsWith("http") }
+                if (hlsUrl != null) {
+                    cachedHlsFallbacks[videoId] = ResolvedAudioStream(
+                        url = hlsUrl,
+                        durationSeconds = durationSec,
+                        userAgent = profile.userAgent,
+                        clientName = "${profile.profileId}_HLS",
+                        headers = streamHeaders,
+                        isHls = true
+                    )
+                }
+
+                // Try candidate direct URLs in quality order (audio-only first, then muxed fallback)
+                val candidates = rankDirectAudioUrls(adaptiveFormats) + rankDirectAudioUrls(muxedFormats)
+                if (candidates.isEmpty()) {
+                    AppLogger.w(TAG, "Audio player ${profile.profileId} had no un-ciphered direct URL for $videoId")
                     continue
                 }
 
-                // Verify the resolved URL actually serves bytes (not 403) before handing it to ExoPlayer
-                if (!bestUrl.contains(".m3u8") && !verifyStreamUrlPlayable(bestUrl, profile.userAgent)) {
-                    AppLogger.w(TAG, "Audio player ${profile.clientName} URL failed probe for $videoId; trying next")
-                    continue
+                for (candidateUrl in candidates.take(3)) {
+                    if (verifyStreamUrlPlayable(candidateUrl, streamHeaders, "${profile.profileId}/$videoId")) {
+                        AppLogger.i(TAG, "Resolved audio for $videoId via ${profile.profileId}")
+                        return ResolvedAudioStream(
+                            url = candidateUrl,
+                            durationSeconds = durationSec,
+                            userAgent = profile.userAgent,
+                            clientName = profile.profileId,
+                            headers = streamHeaders,
+                            isHls = false
+                        )
+                    }
                 }
-
-                AppLogger.i(TAG, "Resolved audio for $videoId via ${profile.clientName}")
-                return ResolvedAudioStream(
-                    url = bestUrl,
-                    durationSeconds = durationSec,
-                    userAgent = profile.userAgent,
-                    clientName = profile.clientName
-                )
+                AppLogger.w(TAG, "Audio player ${profile.profileId} URLs failed GET probe for $videoId; trying next")
             } catch (e: Exception) {
-                AppLogger.w(TAG, "Audio player ${profile.clientName} error for $videoId: ${e.message}")
+                AppLogger.w(TAG, "Audio player ${profile.profileId} error for $videoId: ${e.message}")
             }
         }
         return null
     }
 
-    private fun pickBestDirectAudioUrl(formats: kotlinx.serialization.json.JsonArray?): String? {
-        if (formats == null) return null
-        var bestUrl: String? = null
-        var bestScore = Int.MIN_VALUE
+    /**
+     * Returns a verified HLS (.m3u8) fallback stream for [videoId] (populated from IOS/VISIONOS)
+     * when progressive audio formats are blocked or return HTTP 403.
+     */
+    fun resolveHlsAudioStreamBlocking(videoId: String): ResolvedAudioStream? {
+        if (videoId.isBlank()) return null
+        val cached = cachedHlsFallbacks[videoId]
+        if (cached != null && verifyHlsManifestPlayable(cached.url, cached.headers, videoId)) {
+            AppLogger.i(TAG, "Resolved HLS fallback for $videoId via ${cached.clientName}")
+            return cached
+        }
+        // Trigger a fresh lookup on HLS-capable clients if cache didn't have one yet
+        val locale = Locale.getDefault()
+        val hl = locale.language.ifBlank { "en" }
+        val gl = locale.country.ifBlank { "US" }
+        for (profile in AUDIO_PLAYER_CLIENTS.filter { it.profileId == "IOS" || it.profileId == "VISIONOS" }) {
+            try {
+                val payload = buildJsonObject {
+                    putJsonObject("context") {
+                        putJsonObject("client") {
+                            put("clientName", profile.clientName)
+                            put("clientVersion", profile.clientVersion)
+                            put("hl", hl)
+                            put("gl", gl)
+                            if (!profile.deviceMake.isNullOrBlank()) put("deviceMake", profile.deviceMake)
+                            if (!profile.deviceModel.isNullOrBlank()) put("deviceModel", profile.deviceModel)
+                            if (!profile.osName.isNullOrBlank()) put("osName", profile.osName)
+                            if (!profile.osVersion.isNullOrBlank()) put("osVersion", profile.osVersion)
+                        }
+                    }
+                    put("videoId", videoId)
+                    put("contentCheckOk", true)
+                    put("racyCheckOk", true)
+                }
+                val req = Request.Builder()
+                    .url("$YOUTUBE_ORIGIN/youtubei/v1/player?prettyPrint=false")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .header("User-Agent", profile.userAgent)
+                    .header("X-YouTube-Client-Name", profile.clientIdHeader)
+                    .header("X-YouTube-Client-Version", profile.clientVersion)
+                    .header("Accept-Language", acceptLanguageHeader())
+                    .build()
+                val respJson = http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val raw = resp.body?.string().orEmpty()
+                    if (raw.isBlank()) null else json.parseToJsonElement(raw).jsonObject
+                } ?: continue
+                val hlsUrl = respJson["streamingData"]?.jsonObject
+                    ?.get("hlsManifestUrl")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.startsWith("http") } ?: continue
+                val durationSec = respJson["videoDetails"]?.jsonObject
+                    ?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+                val headers = buildStreamHeaders(profile, null)
+                if (verifyHlsManifestPlayable(hlsUrl, headers, videoId)) {
+                    val resolved = ResolvedAudioStream(
+                        url = hlsUrl,
+                        durationSeconds = durationSec,
+                        userAgent = profile.userAgent,
+                        clientName = "${profile.profileId}_HLS",
+                        headers = headers,
+                        isHls = true
+                    )
+                    cachedHlsFallbacks[videoId] = resolved
+                    AppLogger.i(TAG, "Resolved fresh HLS fallback for $videoId via ${resolved.clientName}")
+                    return resolved
+                }
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "HLS lookup ${profile.profileId} error for $videoId: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    private fun buildStreamHeaders(profile: AudioPlayerProfile, session: YtMusicSession?): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = profile.userAgent
+        if (profile.supportsCookieAuth && session != null) {
+            headers["Origin"] = YOUTUBE_ORIGIN
+            headers["Referer"] = "$YOUTUBE_ORIGIN/"
+            headers["Cookie"] = session.cookie
+        }
+        return headers
+    }
+
+    private fun rankDirectAudioUrls(formats: kotlinx.serialization.json.JsonArray?): List<String> {
+        if (formats == null) return emptyList()
+        val scored = mutableListOf<Pair<Int, String>>()
 
         for (el in formats) {
             val obj = el as? JsonObject ?: continue
@@ -189,35 +342,75 @@ class InnertubeClient @Inject constructor(
                 ?: 0
             val itag = obj["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
 
-            // Prefer direct audio-only m4a (140/141) & webm/opus (251/250/249) at clean bitrates
+            // Prefer direct audio-only m4a (140/141) & webm/opus (251/250/249), then muxed mp4 (18)
             var score = bitrate / 1_000
             if (isAudioOnly) score += 10_000
             if (mime.contains("audio/mp4") || itag == 140 || itag == 141) score += 2_000
             if (mime.contains("audio/webm") && mime.contains("opus")) score += 1_800
+            if (itag == 18) score += 500
 
-            if (score > bestScore) {
-                bestScore = score
-                bestUrl = url
-            }
+            scored.add(score to url)
         }
-        return bestUrl
+        return scored.sortedByDescending { it.first }.map { it.second }.distinct()
     }
 
-    private fun verifyStreamUrlPlayable(url: String, userAgent: String): Boolean {
+    /**
+     * Probes a candidate stream URL with an actual GET request matching ExoPlayer's first read
+     * (no 2-byte trick) and verifies we receive HTTP 200/206 plus real non-HTML audio bytes.
+     */
+    fun verifyStreamUrlPlayable(
+        url: String,
+        headers: Map<String, String>,
+        label: String = "stream"
+    ): Boolean {
         return runCatching {
-            val probeReq = Request.Builder()
-                .url(url)
-                .get()
-                .header("User-Agent", userAgent)
-                .header("Range", "bytes=0-1")
-                .build()
-            http.newCall(probeReq).execute().use { resp ->
-                resp.code == 200 || resp.code == 206
+            val reqBuilder = Request.Builder().url(url).get()
+            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            http.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code != 200 && resp.code != 206) {
+                    AppLogger.w(TAG, "Stream probe [$label] returned HTTP ${resp.code}")
+                    return@use false
+                }
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                if (contentType.contains("text/html")) {
+                    AppLogger.w(TAG, "Stream probe [$label] returned HTML instead of audio")
+                    return@use false
+                }
+                val source = resp.body?.source() ?: return@use false
+                val buf = ByteArray(2048)
+                val bytesRead = source.read(buf, 0, buf.size)
+                if (bytesRead <= 0) {
+                    AppLogger.w(TAG, "Stream probe [$label] returned 0 bytes")
+                    return@use false
+                }
+                true
+            }
+        }.onFailure { err ->
+            AppLogger.w(TAG, "Stream probe [$label] failed: ${err.message}")
+        }.getOrDefault(false)
+    }
+
+    private fun verifyHlsManifestPlayable(
+        url: String,
+        headers: Map<String, String>,
+        videoId: String
+    ): Boolean {
+        return runCatching {
+            val reqBuilder = Request.Builder().url(url).get()
+            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            http.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    AppLogger.w(TAG, "HLS manifest probe for $videoId HTTP ${resp.code}")
+                    return@use false
+                }
+                val text = resp.body?.string().orEmpty()
+                text.contains("#EXTM3U")
             }
         }.getOrDefault(false)
     }
 
     private data class AudioPlayerProfile(
+        val profileId: String,
         val clientName: String,
         val clientVersion: String,
         val clientIdHeader: String,
@@ -227,7 +420,9 @@ class InnertubeClient @Inject constructor(
         val osName: String? = null,
         val osVersion: String? = null,
         val androidSdkVersion: Int? = null,
-        val isEmbedded: Boolean = false
+        val isEmbedded: Boolean = false,
+        val supportsCookieAuth: Boolean = false,
+        val requiresAuth: Boolean = false
     )
 
     suspend fun fetchSessionScope(cookie: String): YtMusicSession? = withContext(Dispatchers.IO) {
@@ -629,7 +824,7 @@ class InnertubeClient @Inject constructor(
         return block()
     }
 
-    private fun buildAuthHeader(cookie: String): String? {
+    private fun buildAuthHeader(cookie: String, origin: String = MUSIC_ORIGIN): String? {
         val timestamp = System.currentTimeMillis() / 1000L
         val parts = mutableListOf<String>()
         val sapisid = YtMusicSession.extractCookieValue(cookie, "SAPISID")
@@ -637,12 +832,12 @@ class InnertubeClient @Inject constructor(
         val p3 = YtMusicSession.extractCookieValue(cookie, "__Secure-3PAPISID")
 
         val mainSapisid = sapisid ?: p3 ?: p1 ?: return null
-        parts.add("SAPISIDHASH ${timestamp}_${sha1Hex("$timestamp $mainSapisid $MUSIC_ORIGIN")}")
+        parts.add("SAPISIDHASH ${timestamp}_${sha1Hex("$timestamp $mainSapisid $origin")}")
         if (p1 != null) {
-            parts.add("SAPISID1PHASH ${timestamp}_${sha1Hex("$timestamp $p1 $MUSIC_ORIGIN")}")
+            parts.add("SAPISID1PHASH ${timestamp}_${sha1Hex("$timestamp $p1 $origin")}")
         }
         if (p3 != null) {
-            parts.add("SAPISID3PHASH ${timestamp}_${sha1Hex("$timestamp $p3 $MUSIC_ORIGIN")}")
+            parts.add("SAPISID3PHASH ${timestamp}_${sha1Hex("$timestamp $p3 $origin")}")
         }
         return parts.joinToString(" ")
     }
@@ -675,10 +870,17 @@ class InnertubeClient @Inject constructor(
     companion object {
         private const val TAG = "HarmixInnerTube"
         const val MUSIC_ORIGIN = "https://music.youtube.com"
+        private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
+        private const val CLIENT_COOLDOWN_MS = 10L * 60 * 1000
         private const val DEFAULT_WEB_REMIX_VERSION = "1.20260301.01.00"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+        private const val TV_USER_AGENT =
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+        private const val VISIONOS_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
+                "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         private val CONFIG_LOGGED_IN = Regex(""""LOGGED_IN"\s*:\s*(true|false)""")
@@ -689,7 +891,9 @@ class InnertubeClient @Inject constructor(
         private val CONFIG_CLIENT_VERSION = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
 
         private val AUDIO_PLAYER_CLIENTS = listOf(
+            // 1. Clean ANDROID_VR (isolated from WEB_REMIX cookies/visitorData)
             AudioPlayerProfile(
+                profileId = "ANDROID_VR",
                 clientName = "ANDROID_VR",
                 clientVersion = "1.61.48",
                 clientIdHeader = "28",
@@ -700,7 +904,29 @@ class InnertubeClient @Inject constructor(
                 osVersion = "12L",
                 androidSdkVersion = 32
             ),
+            // 2. Authenticated TVHTML5 (uses the user's real signed-in YouTube cookie + SAPISIDHASH)
             AudioPlayerProfile(
+                profileId = "TVHTML5_AUTH",
+                clientName = "TVHTML5",
+                clientVersion = "7.20250319.10.00",
+                clientIdHeader = "7",
+                userAgent = TV_USER_AGENT,
+                supportsCookieAuth = true,
+                requiresAuth = true
+            ),
+            // 3. Embedded TV client (works both authenticated and signed-out)
+            AudioPlayerProfile(
+                profileId = "TVHTML5_SIMPLY_EMBEDDED",
+                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                clientVersion = "2.0",
+                clientIdHeader = "85",
+                userAgent = WEB_USER_AGENT,
+                isEmbedded = true,
+                supportsCookieAuth = true
+            ),
+            // 4. iOS client (requires exact iOS User-Agent preserved by OkHttpDataSource)
+            AudioPlayerProfile(
+                profileId = "IOS",
                 clientName = "IOS",
                 clientVersion = "20.10.4",
                 clientIdHeader = "5",
@@ -710,12 +936,51 @@ class InnertubeClient @Inject constructor(
                 osName = "iPhone",
                 osVersion = "18.3.2.22D82"
             ),
+            // 5. VisionOS Safari client (often serves direct streams + HLS without PO token gating)
             AudioPlayerProfile(
-                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                clientVersion = "2.0",
-                clientIdHeader = "85",
+                profileId = "VISIONOS",
+                clientName = "VISIONOS",
+                clientVersion = "0.1",
+                clientIdHeader = "101",
+                userAgent = VISIONOS_USER_AGENT,
+                deviceMake = "Apple",
+                osName = "visionOS",
+                osVersion = "1.0"
+            ),
+            // 6. Legacy ANDROID_VR 1.43 (Quest 2)
+            AudioPlayerProfile(
+                profileId = "ANDROID_VR_143",
+                clientName = "ANDROID_VR",
+                clientVersion = "1.43.32",
+                clientIdHeader = "28",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 10; hollywood-user Build/QQ3A.200805.001) gzip",
+                deviceMake = "Oculus",
+                deviceModel = "Quest 2",
+                osName = "Android",
+                osVersion = "10",
+                androidSdkVersion = 29
+            ),
+            // 7. Authenticated Web Embedded Player
+            AudioPlayerProfile(
+                profileId = "WEB_EMBEDDED_AUTH",
+                clientName = "WEB_EMBEDDED_PLAYER",
+                clientVersion = "1.20250319.01.00",
+                clientIdHeader = "56",
                 userAgent = WEB_USER_AGENT,
-                isEmbedded = true
+                isEmbedded = true,
+                supportsCookieAuth = true,
+                requiresAuth = true
+            ),
+            // 8. Android Testsuite fallback
+            AudioPlayerProfile(
+                profileId = "ANDROID_TESTSUITE",
+                clientName = "ANDROID_TESTSUITE",
+                clientVersion = "1.9",
+                clientIdHeader = "30",
+                userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip",
+                osName = "Android",
+                osVersion = "11",
+                androidSdkVersion = 30
             )
         )
     }

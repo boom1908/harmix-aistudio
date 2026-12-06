@@ -1,0 +1,484 @@
+=== Harmix Diagnostic Log Report ===
+App: v0.1.31 (build 31)
+Device: TECNO TECNO LJ8 (Android 15, SDK 35)
+Generated: 2026-12-07 02:26:29
+
+--- App Event Buffer (18 entries) ---
+02:26:05.646 [I/HarmixInnerTube] Resolved audio for u0jBHE4sfik via IOS
+02:26:08.496 [E/HarmixPlayback] ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403 | ExoPlaybackException: Source error
+02:26:08.716 [W/HarmixInnerTube] Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for OfJ2t8nI4BY
+02:26:09.144 [I/HarmixInnerTube] Resolved audio for OfJ2t8nI4BY via IOS
+02:26:14.603 [E/HarmixPlayback] ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403 | ExoPlaybackException: Source error
+02:26:14.854 [W/HarmixInnerTube] Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for JSXwvbIaC4I
+02:26:14.934 [W/HarmixInnerTube] Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for g5CJBY6bt4c
+02:26:15.373 [I/HarmixInnerTube] Resolved audio for g5CJBY6bt4c via IOS
+02:26:15.391 [I/HarmixInnerTube] Resolved audio for JSXwvbIaC4I via IOS
+02:26:19.065 [E/HarmixPlayback] ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403 | ExoPlaybackException: Source error
+02:26:19.270 [W/HarmixInnerTube] Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for SsuBSg39LR4
+02:26:19.709 [I/HarmixInnerTube] Resolved audio for SsuBSg39LR4 via IOS
+02:26:22.837 [E/HarmixPlayback] ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403 | ExoPlaybackException: Source error
+02:26:23.043 [W/HarmixInnerTube] Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for OGO1XPi8CJg
+02:26:23.511 [I/HarmixInnerTube] Resolved audio for OGO1XPi8CJg via IOS
+02:26:26.562 [E/HarmixPlayback] ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403 | ExoPlaybackException: Source error
+02:26:26.739 [W/HarmixInnerTube] Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for Y_ovYW7afqA
+02:26:27.145 [I/HarmixInnerTube] Resolved audio for Y_ovYW7afqA via IOS
+
+--- Process Logcat ---
+--------- beginning of main
+12-07 02:26:13.340 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.341 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.351 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.351 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.351 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.363 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.363 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.363 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.374 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.374 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.374 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.385 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.385 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.385 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.396 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.396 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.396 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.407 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.407 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.407 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.418 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.418 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.418 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.429 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.429 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.429 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.441 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.441 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.441 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.451 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.451 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.451 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.463 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.463 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.463 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.473 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.473 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.474 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.485 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.485 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.485 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.496 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.496 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.496 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.507 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.507 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.507 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.518 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.518 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.518 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.529 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.529 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.529 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.540 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.540 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.540 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.551 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.551 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.551 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.562 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.562 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.562 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.574 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.574 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.574 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.584 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.584 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.584 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.597 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.597 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.597 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.607 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.607 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.607 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.617 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.617 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.618 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.629 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.629 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.630 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.640 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.640 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.640 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.651 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.651 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.651 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.662 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.662 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.662 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.673 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.673 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.673 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.684 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.684 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.685 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.695 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.695 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.695 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.706 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.707 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.707 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.718 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.718 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.718 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.729 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.729 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.729 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.739 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.739 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.739 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.750 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.750 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.750 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.761 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.762 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.762 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.773 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.773 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.773 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.784 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.784 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.784 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.795 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.795 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.795 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.806 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.806 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.806 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.817 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.817 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.817 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.828 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.828 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.828 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.839 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.839 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.839 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.850 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.851 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.851 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.862 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.862 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.862 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.873 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.873 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.873 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.884 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.884 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.884 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.895 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.895 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.895 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.906 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.906 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.906 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.917 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.917 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.917 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.928 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.929 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.929 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.939 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.939 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.939 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.950 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.951 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.951 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.962 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.962 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.962 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.972 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.973 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.973 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.984 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.984 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.984 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.995 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.995 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:13.995 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.005 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.005 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.005 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.016 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.017 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.017 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.028 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.028 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.028 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.039 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.039 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.039 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.051 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.051 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.051 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.061 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.061 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.061 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.072 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.073 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.073 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.084 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.084 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.084 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.090 I/ScrollPolicy(23221): BOOST_KSWAPD; duration: 0
+12-07 02:26:14.094 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.094 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.094 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.105 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.105 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.105 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.116 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.116 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.117 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.127 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.127 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.127 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.139 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.139 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.139 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.149 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.149 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.149 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.161 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.161 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.161 I/libPerfCtl(23221): fbcNotifyBufferUX ret=-1
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221): Playback error
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):   androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):   Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:14.577 E/ExoPlayerImplInternal(23221):       at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:14.602 E/HarmixPlayback(23221): Playback error
+12-07 02:26:14.602 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:14.602 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:14.602 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:14.603 E/HarmixPlayback(23221): ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403
+12-07 02:26:14.603 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:14.603 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:14.603 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:14.854 W/HarmixInnerTube(23221): Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for JSXwvbIaC4I
+12-07 02:26:14.934 W/HarmixInnerTube(23221): Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for g5CJBY6bt4c
+12-07 02:26:15.373 I/HarmixInnerTube(23221): Resolved audio for g5CJBY6bt4c via IOS
+12-07 02:26:15.391 I/HarmixInnerTube(23221): Resolved audio for JSXwvbIaC4I via IOS
+12-07 02:26:16.988 W/WindowOnBackDispatcher(23221): OnBackInvokedCallback is not enabled for the application.
+12-07 02:26:16.988 W/WindowOnBackDispatcher(23221): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221): Playback error
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):   androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):   Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:19.050 E/ExoPlayerImplInternal(23221):       at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:19.064 E/HarmixPlayback(23221): Playback error
+12-07 02:26:19.064 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:19.064 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:19.064 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:19.065 E/HarmixPlayback(23221): ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403
+12-07 02:26:19.065 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:19.065 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:19.065 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:19.270 W/HarmixInnerTube(23221): Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for SsuBSg39LR4
+12-07 02:26:19.709 I/HarmixInnerTube(23221): Resolved audio for SsuBSg39LR4 via IOS
+12-07 02:26:22.410 W/WindowOnBackDispatcher(23221): OnBackInvokedCallback is not enabled for the application.
+12-07 02:26:22.410 W/WindowOnBackDispatcher(23221): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221): Playback error
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):   androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):   Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:22.823 E/ExoPlayerImplInternal(23221):       at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:22.836 E/HarmixPlayback(23221): Playback error
+12-07 02:26:22.836 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:22.836 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:22.836 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:22.837 E/HarmixPlayback(23221): ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403
+12-07 02:26:22.837 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:22.837 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:22.837 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:23.043 W/HarmixInnerTube(23221): Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for OGO1XPi8CJg
+12-07 02:26:23.511 I/HarmixInnerTube(23221): Resolved audio for OGO1XPi8CJg via IOS
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221): Playback error
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):   androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):   Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:26.545 E/ExoPlayerImplInternal(23221):       at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:26.562 E/HarmixPlayback(23221): Playback error
+12-07 02:26:26.562 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:26.562 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:26.562 E/HarmixPlayback(23221): ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403
+12-07 02:26:26.562 E/HarmixPlayback(23221): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.Looper.loop(Looper.java:408)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-07 02:26:26.562 E/HarmixPlayback(23221): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultHttpDataSource.open(DefaultHttpDataSource.java:397)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-07 02:26:26.562 E/HarmixPlayback(23221): 	at java.lang.Thread.run(Thread.java:1571)
+12-07 02:26:26.739 W/HarmixInnerTube(23221): Audio player ANDROID_VR status=LOGIN_REQUIRED (Sign in to confirm you’re not a bot) for Y_ovYW7afqA
+12-07 02:26:27.144 I/HarmixInnerTube(23221): Resolved audio for Y_ovYW7afqA via IOS
+12-07 02:26:29.665 W/WindowOnBackDispatcher(23221): OnBackInvokedCallback is not enabled for the application.
+12-07 02:26:29.665 W/WindowOnBackDispatcher(23221): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.

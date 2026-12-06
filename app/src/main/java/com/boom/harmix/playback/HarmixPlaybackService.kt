@@ -11,13 +11,15 @@ import androidx.core.net.toUri
 import androidx.glance.appwidget.updateAll
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -43,14 +45,21 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 /**
  * Playback is resolved lazily. Media items keep a `harmix://` placeholder URI and the
  * real audio stream is extracted by [ResolvingDataSource] the moment ExoPlayer starts
- * loading that item — so queueing a 200 song playlist is instant instead of running
- * yt-dlp 200 times up front. The next track is pre-resolved in the background.
+ * loading that item — so queueing a 200 song playlist is instant instead of extracting
+ * 200 times up front. The next track is pre-resolved in the background.
+ *
+ * Uses [OkHttpDataSource] WITHOUT a factory-level User-Agent override so per-stream
+ * headers (User-Agent, Cookie, Origin, Referer) from InnerTube/yt-dlp are sent verbatim
+ * to googlevideo.com without causing HTTP 403 mismatches.
  *
  * Also taps decoded PCM audio via [TeeAudioProcessor] into [AudioSpectrumAnalyzer] so
  * the Now Playing visualizer reacts to the real audio stream with zero mic permissions.
@@ -70,17 +79,47 @@ class HarmixPlaybackService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    // Tracks which client resolved each source and retry attempts for automatic 403 recovery
+    private val resolvedClientBySource = ConcurrentHashMap<String, String>()
+    private val retryAttemptsByMediaId = ConcurrentHashMap<String, Int>()
+
+    @Volatile
+    private var activeHlsHeaders: Map<String, String> = emptyMap()
+
     override fun onCreate() {
         super.onCreate()
 
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
-            .setUserAgent(USER_AGENT)
+        // Share OkHttp transport with an interceptor that ONLY supplies a fallback User-Agent
+        // when the request does not already have one (e.g., child HLS segments).
+        val streamHttpClient = OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val original = chain.request()
+                val builder = original.newBuilder()
+                if (original.header("User-Agent").isNullOrBlank()) {
+                    val hlsUa = activeHlsHeaders["User-Agent"]
+                    builder.header("User-Agent", hlsUa ?: FALLBACK_USER_AGENT)
+                }
+                if (original.url.toString().contains("googlevideo.com")) {
+                    activeHlsHeaders.forEach { (key, value) ->
+                        if (!key.equals("User-Agent", ignoreCase = true) && original.header(key) == null) {
+                            builder.header(key, value)
+                        }
+                    }
+                }
+                chain.proceed(builder.build())
+            }
+            .build()
+
+        // CRITICAL: Do NOT call .setUserAgent(...) on OkHttpDataSource.Factory because Media3
+        // overwrites dataSpec.httpRequestHeaders["User-Agent"] when factory userAgent != null.
+        val okHttpFactory = OkHttpDataSource.Factory(streamHttpClient)
 
         val resolvingFactory = ResolvingDataSource.Factory(
-            DefaultDataSource.Factory(this, httpFactory),
+            DefaultDataSource.Factory(this, okHttpFactory),
             ResolvingDataSource.Resolver { dataSpec -> resolve(dataSpec) }
         )
 
@@ -120,6 +159,9 @@ class HarmixPlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    player.currentMediaItem?.mediaId?.let { retryAttemptsByMediaId.remove(it) }
+                }
                 audioSpectrumAnalyzer.onPlaybackActiveChanged(isPlaying)
                 requestWidgetUpdate()
             }
@@ -134,6 +176,9 @@ class HarmixPlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    player.currentMediaItem?.mediaId?.let { retryAttemptsByMediaId.remove(it) }
+                }
                 if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                     audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
                 }
@@ -142,19 +187,97 @@ class HarmixPlaybackService : MediaLibraryService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "Playback error", error)
-                AppLogger.e(TAG, "ExoPlayer error (${error.errorCodeName}): ${error.cause?.message ?: error.message}", error)
+                AppLogger.e(
+                    TAG,
+                    "ExoPlayer error (${error.errorCodeName}): ${error.cause?.message ?: error.message}",
+                    error
+                )
                 audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
-                // A single unplayable track shouldn't kill the whole queue.
-                if (player.hasNextMediaItem()) {
-                    player.seekToNextMediaItem()
-                    player.prepare()
-                }
+                handlePlaybackError(error)
             }
         })
 
         librarySession = MediaLibrarySession.Builder(this, player, HarmixLibrarySessionCallback())
             .build()
         requestWidgetUpdate()
+    }
+
+    private fun handlePlaybackError(error: PlaybackException) {
+        val currentItem = player.currentMediaItem
+        val currentIndex = player.currentMediaItemIndex
+        val mediaId = currentItem?.mediaId.orEmpty()
+        val source = currentItem?.requestMetadata?.mediaUri?.toString()
+            ?: currentItem?.localConfiguration?.uri?.let { uri ->
+                if (uri.scheme == HARMIX_SCHEME) Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
+                else null
+            }
+            ?: mediaId
+
+        val httpError = findHttpStatusCause(error)
+        val isHttpBlocked = httpError != null && (httpError.responseCode == 403 || httpError.responseCode == 410)
+        val failedClient = resolvedClientBySource[source]
+
+        if (source.isNotBlank() && (isHttpBlocked || failedClient != null)) {
+            ytDlpRepository.reportPlaybackStreamFailed(source, if (isHttpBlocked) failedClient else null)
+        }
+
+        val attempt = (retryAttemptsByMediaId[mediaId] ?: 0) + 1
+        if (mediaId.isNotBlank() && currentIndex != androidx.media3.common.C.INDEX_UNSET) {
+            retryAttemptsByMediaId[mediaId] = attempt
+
+            // Attempt 1: Invalidate & retry the SAME track with the next healthy progressive client
+            if (attempt == 1 && currentItem?.localConfiguration?.mimeType != MimeTypes.APPLICATION_M3U8) {
+                AppLogger.i(TAG, "Retrying $mediaId with next audio client after ${error.errorCodeName}")
+                player.prepare()
+                player.play()
+                return
+            }
+
+            // Attempt 2: Try HLS (.m3u8) fallback stream via media3-exoplayer-hls
+            if (attempt == 2 && source.isNotBlank()) {
+                serviceScope.launch {
+                    val hls = ytDlpRepository.getHlsFallbackStream(source)
+                    val activeItem = player.currentMediaItem
+                    if (hls != null &&
+                        activeItem != null &&
+                        player.currentMediaItemIndex == currentIndex &&
+                        activeItem.mediaId == mediaId
+                    ) {
+                        AppLogger.i(TAG, "Switching $mediaId to HLS playback (${hls.clientName})")
+                        activeHlsHeaders = hls.headers
+                        val hlsItem = activeItem.buildUpon()
+                            .setUri(hls.url.toUri())
+                            .setMimeType(MimeTypes.APPLICATION_M3U8)
+                            .build()
+                        player.replaceMediaItem(currentIndex, hlsItem)
+                        player.prepare()
+                        player.play()
+                    } else {
+                        skipToNextIfAvailable()
+                    }
+                }
+                return
+            }
+        }
+
+        skipToNextIfAvailable()
+    }
+
+    private fun skipToNextIfAvailable() {
+        if (player.hasNextMediaItem()) {
+            player.seekToNextMediaItem()
+            player.prepare()
+            player.play()
+        }
+    }
+
+    private fun findHttpStatusCause(error: Throwable?): HttpDataSource.InvalidResponseCodeException? {
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) return cur
+            cur = cur.cause
+        }
+        return null
     }
 
     private fun requestWidgetUpdate() {
@@ -177,10 +300,16 @@ class HarmixPlaybackService : MediaLibraryService() {
         val source = Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
         return try {
             val result = ytDlpRepository.getAudioStreamUrlBlocking(source)
+            resolvedClientBySource[source] = result.clientName
             val builder = dataSpec.buildUpon().setUri(result.url.toUri())
+            val headers = HashMap(dataSpec.httpRequestHeaders)
+            result.headers.forEach { (k, v) ->
+                if (v.isNotBlank()) headers[k] = v
+            }
             if (!result.userAgent.isNullOrBlank()) {
-                val headers = HashMap(dataSpec.httpRequestHeaders)
                 headers["User-Agent"] = result.userAgent
+            }
+            if (headers.isNotEmpty()) {
                 builder.setHttpRequestHeaders(headers)
             }
             builder.build()
@@ -268,7 +397,7 @@ class HarmixPlaybackService : MediaLibraryService() {
     private companion object {
         const val TAG = "HarmixPlayback"
         const val HARMIX_SCHEME = "harmix"
-        const val USER_AGENT =
+        const val FALLBACK_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
 
         fun MediaItem.withPlaceholderUri(): MediaItem {
