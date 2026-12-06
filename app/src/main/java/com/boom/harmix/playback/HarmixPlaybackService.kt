@@ -32,6 +32,7 @@ import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.extractor.YtDlpRepository
+import com.boom.harmix.innertube.extractVideoIdFromUrl
 import com.boom.harmix.widget.NowPlayingWidget
 import com.boom.harmix.widget.NowPlayingWidgetState
 import com.google.common.collect.ImmutableList
@@ -43,7 +44,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.IOException
@@ -73,9 +76,16 @@ class HarmixPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var audioSpectrumAnalyzer: AudioSpectrumAnalyzer
 
+    @Inject
+    lateinit var audioCacheManager: AudioCacheManager
+
+    @Inject
+    lateinit var playbackHistoryTracker: PlaybackHistoryTracker
+
     private lateinit var player: ExoPlayer
     private var librarySession: MediaLibrarySession? = null
     private var widgetUpdateJob: Job? = null
+    private var historyTrackerJob: Job? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -123,6 +133,9 @@ class HarmixPlaybackService : MediaLibraryService() {
             DefaultDataSource.Factory(this, chunkedFactory),
             ResolvingDataSource.Resolver { dataSpec -> resolve(dataSpec) }
         )
+        // Cache sits OUTSIDE ResolvingDataSource so cache hits play straight from disk
+        // with zero InnerTube calls when "Cache Songs" is enabled in Settings.
+        val mediaDataSourceFactory = audioCacheManager.wrapDataSourceFactory(resolvingFactory)
 
         // Start playing as soon as a couple of seconds are buffered instead of
         // waiting for the default 2.5s/5s thresholds on a cold network.
@@ -152,7 +165,7 @@ class HarmixPlaybackService : MediaLibraryService() {
         }
 
         player = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(mediaDataSourceFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
@@ -162,6 +175,10 @@ class HarmixPlaybackService : MediaLibraryService() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     player.currentMediaItem?.mediaId?.let { retryAttemptsByMediaId.remove(it) }
+                    startHistoryTrackingLoop()
+                } else {
+                    stopHistoryTrackingLoop()
+                    audioCacheManager.refreshUsage()
                 }
                 audioSpectrumAnalyzer.onPlaybackActiveChanged(isPlaying)
                 requestWidgetUpdate()
@@ -172,6 +189,11 @@ class HarmixPlaybackService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                playbackHistoryTracker.onTrackEndedOrSwitched()
+                if (player.isPlaying) {
+                    startHistoryTrackingLoop()
+                }
+                audioCacheManager.refreshUsage()
                 prefetchUpcoming()
                 requestWidgetUpdate()
             }
@@ -179,6 +201,12 @@ class HarmixPlaybackService : MediaLibraryService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     player.currentMediaItem?.mediaId?.let { retryAttemptsByMediaId.remove(it) }
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    val durSec = (player.duration / 1000L).coerceAtLeast(0L)
+                    playbackHistoryTracker.onTrackEndedOrSwitched(durSec)
+                    stopHistoryTrackingLoop()
+                    audioCacheManager.refreshUsage()
                 }
                 if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) {
                     audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
@@ -193,6 +221,7 @@ class HarmixPlaybackService : MediaLibraryService() {
                     "ExoPlayer error (${error.errorCodeName}): ${error.cause?.message ?: error.message}",
                     error
                 )
+                stopHistoryTrackingLoop()
                 audioSpectrumAnalyzer.onPlaybackActiveChanged(false)
                 handlePlaybackError(error)
             }
@@ -220,6 +249,7 @@ class HarmixPlaybackService : MediaLibraryService() {
 
         if (source.isNotBlank() && (isHttpBlocked || failedClient != null)) {
             ytDlpRepository.reportPlaybackStreamFailed(source, if (isHttpBlocked) failedClient else null)
+            audioCacheManager.evictTrack(source)
         }
 
         val attempt = (retryAttemptsByMediaId[mediaId] ?: 0) + 1
@@ -343,7 +373,50 @@ class HarmixPlaybackService : MediaLibraryService() {
         if (!session.player.isPlaying) stopSelf()
     }
 
+    private fun startHistoryTrackingLoop() {
+        historyTrackerJob?.cancel()
+        historyTrackerJob = serviceScope.launch {
+            while (isActive && player.isPlaying) {
+                val videoId = currentVideoId()
+                if (videoId != null) {
+                    val posSec = (player.currentPosition / 1000L).coerceAtLeast(0L)
+                    playbackHistoryTracker.onPlaybackProgress(videoId, posSec)
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun stopHistoryTrackingLoop() {
+        historyTrackerJob?.cancel()
+        historyTrackerJob = null
+    }
+
+    private fun currentVideoId(): String? {
+        val item = player.currentMediaItem ?: return null
+        val candidates = listOfNotNull(
+            item.requestMetadata.mediaUri?.toString(),
+            item.localConfiguration?.uri?.let { uri ->
+                if (uri.scheme == HARMIX_SCHEME) Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
+                else uri.toString()
+            },
+            item.mediaId
+        )
+        for (raw in candidates) {
+            val extracted = extractVideoIdFromUrl(raw)
+            if (extracted != null) return extracted
+            val trimmed = raw.trim()
+            if (trimmed.length == 11 && trimmed.all { it.isLetterOrDigit() || it == '-' || it == '_' }) {
+                return trimmed
+            }
+        }
+        return null
+    }
+
     override fun onDestroy() {
+        val finalPosSec = if (::player.isInitialized) (player.currentPosition / 1000L).coerceAtLeast(0L) else 0L
+        playbackHistoryTracker.onTrackEndedOrSwitched(finalPosSec)
+        stopHistoryTrackingLoop()
         audioSpectrumAnalyzer.reset()
         widgetUpdateJob?.cancel()
         librarySession?.run {

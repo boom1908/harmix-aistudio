@@ -33,6 +33,7 @@ class InnertubeRepository @Inject constructor(
     val cachedLibraryFlow = cacheStore.librarySnapshot
     val cachedHistoryFlow = cacheStore.historySnapshot
     val syncHistoryEnabledFlow = sessionStore.syncHistoryEnabled
+    val audioQualityFlow = sessionStore.audioQuality
 
     val likedUrlsFlow: Flow<Set<String>> = cachedLibraryFlow.map { snap ->
         snap?.likedUrls.orEmpty() + snap?.likedPreview.orEmpty().map { it.url }
@@ -49,6 +50,8 @@ class InnertubeRepository @Inject constructor(
     val isSignedIn: Boolean get() = client.isSignedIn
 
     fun setSyncHistoryEnabled(enabled: Boolean) = sessionStore.setSyncHistoryEnabled(enabled)
+
+    fun setAudioQuality(quality: AudioQuality) = sessionStore.setAudioQuality(quality)
 
     fun isMigrationMarkedDone(uid: String): Boolean = sessionStore.isMigrationMarkedDone(uid)
 
@@ -254,9 +257,10 @@ class InnertubeRepository @Inject constructor(
 
     suspend fun reportPlaybackToYtMusic(item: StreamItem) {
         if (!isSignedIn || !sessionStore.syncHistoryEnabled.value) return
-        val videoId = extractVideoIdFromUrl(item.url) ?: return
+        if (extractVideoIdFromUrl(item.url) == null) return
+        // Optimistic local history update; full 3-step YouTube Music reporting
+        // (playback + atr + watchtime) is handled continuously by PlaybackHistoryTracker.
         cacheStore.prependListeningHistoryOptimistic(item)
-        client.reportPlaybackHistory(videoId)
     }
 
     // ---- Artist Identity & Pages ----

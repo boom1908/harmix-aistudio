@@ -1,4 +1,10 @@
 <resources>
     <string name="app_name">Harmix</string>
     <string name="now_playing_widget_description">Harmix Now Playing</string>
+    <string name="settings_audio_storage_title">Audio &amp; Storage</string>
+    <string name="settings_audio_quality_label">Audio quality</string>
+    <string name="settings_cache_songs_title">Cache songs on device</string>
+    <string name="settings_cache_songs_subtitle">Save songs as you listen so replays use zero mobile data. Turn off to stream in memory only.</string>
+    <string name="settings_cache_limit_label">Maximum cache size</string>
+    <string name="settings_cache_clear_button">Clear song cache</string>
 </resources>

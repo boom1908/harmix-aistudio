@@ -1,258 +1,201 @@
 package com.boom.harmix.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.boom.harmix.playback.AudioSpectrumAnalyzer
-import com.boom.harmix.ui.theme.GlassCardBrush
-import com.boom.harmix.ui.theme.GlassSpecularBorder
 import com.boom.harmix.ui.theme.Ivory
 import com.boom.harmix.ui.theme.SoftGrey
-import com.boom.harmix.ui.theme.SunsetGold
 import kotlinx.coroutines.flow.StateFlow
-import kotlin.math.abs
-
-private enum class VisualizerStyle(val label: String) {
-    BARS("SPECTRUM"),
-    MIRROR("WAVEFORM")
-}
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.sin
 
 /**
- * Real-time audio-reactive spectrum visualizer for the Now Playing screen.
+ * Minimal, transparent mirrored audio wave visualizer driven directly by real decoded PCM
+ * spectrum bands from [AudioSpectrumAnalyzer].
  *
- * Collects live FFT bands directly from [bandsFlow] (so parent screens never recompose
- * on audio frames) and interpolates smoothly at display refresh rate with peak-hold caps.
- * Tap to switch between rising Spectrum Bars and Mirrored Waveform styles.
+ * Purely visual accent (no card background, no border, no text labels, no tap chrome)
+ * designed to float seamlessly between the player controls and the Lyrics / Up Next pills.
  */
 @Composable
 fun AudioVisualizer(
     bandsFlow: StateFlow<FloatArray>,
     isPlaying: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentColor: Color = Ivory
 ) {
-    val targetBands by bandsFlow.collectAsStateWithLifecycle()
-    var styleIndex by rememberSaveable { mutableIntStateOf(0) }
-    val style = VisualizerStyle.entries[styleIndex % VisualizerStyle.entries.size]
+    val rawBands by bandsFlow.collectAsStateWithLifecycle()
 
-    val bandCount = AudioSpectrumAnalyzer.BAND_COUNT
-    val displayBands = remember { FloatArray(bandCount) }
-    val peakCaps = remember { FloatArray(bandCount) }
-    var frameTick by remember { mutableLongStateOf(0L) }
+    val count = AudioSpectrumAnalyzer.BAND_COUNT
+    val displayLevels = remember { FloatArray(count) }
+    var frameTick by remember { mutableStateOf(0L) }
 
-    // Smooth 60fps frame interpolation with peak-hold gravity while playing or settling
+    // Smooth 60 fps interpolation so fast beats feel crisp and releases glide organically
     LaunchedEffect(isPlaying) {
         var lastNanos = 0L
         while (true) {
-            val now = withFrameNanos { it }
-            val dtSec = if (lastNanos == 0L) 0.016f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
-            lastNanos = now
-
-            val latest = bandsFlow.value
-            var maxRemaining = 0f
-            for (i in 0 until bandCount) {
-                val target = if (isPlaying && i < latest.size) latest[i] else 0f
-                val current = displayBands[i]
-                val speed = if (target > current) 22f else 9.5f
-                val next = current + (target - current) * (speed * dtSec).coerceIn(0f, 1f)
-                displayBands[i] = if (abs(next) < 0.003f) 0f else next
-
-                if (next >= peakCaps[i]) {
-                    peakCaps[i] = next
-                } else {
-                    peakCaps[i] = (peakCaps[i] - 0.85f * dtSec).coerceAtLeast(next)
+            withFrameNanos { now ->
+                val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                lastNanos = now
+                val target = rawBands
+                val riseRate = (dt * 26f).coerceIn(0.18f, 0.72f)
+                val fallRate = (dt * 11f).coerceIn(0.08f, 0.34f)
+                var hasMotion = false
+                for (i in 0 until count) {
+                    val goal = if (isPlaying && i < target.size) target[i] else 0f
+                    val cur = displayLevels[i]
+                    val next = if (goal > cur) {
+                        cur + (goal - cur) * riseRate
+                    } else {
+                        cur + (goal - cur) * fallRate
+                    }
+                    val clamped = if (next < 0.002f) 0f else next.coerceIn(0f, 1f)
+                    displayLevels[i] = clamped
+                    if (clamped > 0.002f) hasMotion = true
                 }
-                if (peakCaps[i] > maxRemaining) maxRemaining = peakCaps[i]
-            }
-            frameTick = now
-
-            // Stop ticking completely once paused and settled to save battery
-            if (!isPlaying && maxRemaining <= 0.004f) {
-                displayBands.fill(0f)
-                peakCaps.fill(0f)
-                frameTick = now + 1L
-                break
+                if (isPlaying || hasMotion) {
+                    frameTick = now
+                }
             }
         }
     }
 
-    val shape = RoundedCornerShape(22.dp)
-    Box(
+    Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(68.dp)
-            .clip(shape)
-            .background(GlassCardBrush)
-            .border(BorderStroke(1.dp, GlassSpecularBorder), shape)
-            .clickable { styleIndex = (styleIndex + 1) % VisualizerStyle.entries.size }
-            .semantics { contentDescription = "Live audio visualizer. Tap to switch style." }
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .testTag("player_audio_visualizer")
+            .height(54.dp)
+            .testTag("now_playing_audio_visualizer")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (isPlaying) SunsetGold else SoftGrey.copy(alpha = 0.4f))
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = style.label,
-                        color = SoftGrey.copy(alpha = 0.78f),
-                        fontSize = 9.sp,
-                        letterSpacing = 1.6.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text(
-                    text = "TAP STYLE",
-                    color = SoftGrey.copy(alpha = 0.45f),
-                    fontSize = 8.5.sp,
-                    letterSpacing = 1.2.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+        // Bind frameTick so Canvas redraws smoothly every active frame
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick
 
-            Spacer(Modifier.height(4.dp))
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                // Read frameTick & targetBands to guarantee invalidation on active frames
-                val tickGuard = frameTick + targetBands.size
-                if (tickGuard == Long.MIN_VALUE) return@Canvas
+        val centerY = h * 0.5f
+        val maxAmp = h * 0.46f
 
-                val width = size.width
-                val height = size.height
-                if (width <= 0f || height <= 0f) return@Canvas
-
-                val gap = (width / (bandCount * 2.7f)).coerceIn(2.dp.toPx(), 5.dp.toPx())
-                val barWidth = ((width - gap * (bandCount - 1)) / bandCount).coerceAtLeast(2.dp.toPx())
-                val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
-
-                when (style) {
-                    VisualizerStyle.BARS -> {
-                        val barBrush = Brush.verticalGradient(
-                            colors = listOf(
-                                SunsetGold,
-                                Ivory.copy(alpha = 0.92f),
-                                Ivory.copy(alpha = 0.28f)
-                            ),
-                            startY = 0f,
-                            endY = height
-                        )
-                        val minBarH = 3.dp.toPx().coerceAtMost(height)
-                        for (i in 0 until bandCount) {
-                            val amp = displayBands[i].coerceIn(0f, 1f)
-                            val barH = (minBarH + amp * (height - minBarH - 3.dp.toPx()))
-                                .coerceIn(minBarH, height)
-                            val x = i * (barWidth + gap)
-                            val topY = height - barH
-
-                            drawRoundRect(
-                                brush = barBrush,
-                                topLeft = Offset(x, topY),
-                                size = Size(barWidth, barH),
-                                cornerRadius = radius
-                            )
-
-                            // Delicate floating specular peak cap
-                            val peakAmp = peakCaps[i].coerceIn(0f, 1f)
-                            if (peakAmp > 0.04f) {
-                                val peakH = (minBarH + peakAmp * (height - minBarH - 3.dp.toPx()))
-                                    .coerceIn(minBarH, height)
-                                val capY = (height - peakH - 2.5.dp.toPx()).coerceAtLeast(0f)
-                                drawRoundRect(
-                                    color = Ivory.copy(alpha = (0.35f + 0.65f * peakAmp)),
-                                    topLeft = Offset(x, capY),
-                                    size = Size(barWidth, 2.dp.toPx()),
-                                    cornerRadius = radius
-                                )
-                            }
-                        }
-                    }
-
-                    VisualizerStyle.MIRROR -> {
-                        val midY = height / 2f
-                        // Subtle horizon centerline
-                        drawLine(
-                            color = Ivory.copy(alpha = 0.14f),
-                            start = Offset(0f, midY),
-                            end = Offset(width, midY),
-                            strokeWidth = 1.dp.toPx()
-                        )
-                        val waveBrush = Brush.verticalGradient(
-                            colors = listOf(
-                                SunsetGold.copy(alpha = 0.95f),
-                                Ivory.copy(alpha = 0.88f),
-                                SunsetGold.copy(alpha = 0.95f)
-                            ),
-                            startY = 0f,
-                            endY = height
-                        )
-                        val minHalfH = 1.5.dp.toPx()
-                        val maxHalfH = (midY - 1.dp.toPx()).coerceAtLeast(minHalfH)
-                        for (i in 0 until bandCount) {
-                            val amp = displayBands[i].coerceIn(0f, 1f)
-                            val halfH = (minHalfH + amp * (maxHalfH - minHalfH)).coerceAtMost(maxHalfH)
-                            val x = i * (barWidth + gap)
-                            drawRoundRect(
-                                brush = waveBrush,
-                                topLeft = Offset(x, midY - halfH),
-                                size = Size(barWidth, halfH * 2f),
-                                cornerRadius = radius
-                            )
-                        }
-                    }
-                }
-            }
+        // Mirror bass/low-mid energy into the center and radiate highs gently outward,
+        // giving the wave a natural symmetrical silhouette that reacts tightly to every beat.
+        val points = count
+        val amplitudes = FloatArray(points) { i ->
+            val t = i.toFloat() / (points - 1).coerceAtLeast(1)
+            val distFromCenter = kotlin.math.abs(t - 0.5f) * 2f // 0 at center, 1 at edges
+            // Map center -> low/mid-bass bands (0..12), outer -> mids/highs (12..31)
+            val bandIdx = (distFromCenter * (count - 1) * 0.85f).toInt().coerceIn(0, count - 1)
+            val neighborIdx = (bandIdx + 1).coerceAtMost(count - 1)
+            val raw = displayLevels[bandIdx] * 0.7f + displayLevels[neighborIdx] * 0.3f
+            // Soft cosine taper at far left/right edges so the wave floats cleanly with no hard cutoff
+            val edgeWindow = sin(t * PI).toFloat().coerceAtLeast(0f)
+            val sculptedWindow = 0.22f + 0.78f * edgeWindow
+            val minRipple = if (isPlaying) 0.035f * edgeWindow else 0.012f * edgeWindow
+            max(raw * sculptedWindow, minRipple).coerceIn(0f, 1f)
         }
+
+        val stepX = w / (points - 1).coerceAtLeast(1)
+
+        val upperPath = Path()
+        val lowerPath = Path()
+        val fillPath = Path()
+
+        val firstYTop = centerY - amplitudes[0] * maxAmp
+        val firstYBot = centerY + amplitudes[0] * maxAmp
+        upperPath.moveTo(0f, firstYTop)
+        lowerPath.moveTo(0f, firstYBot)
+        fillPath.moveTo(0f, firstYTop)
+
+        for (i in 1 until points) {
+            val prevX = (i - 1) * stepX
+            val x = i * stepX
+            val midX = (prevX + x) * 0.5f
+
+            val prevTop = centerY - amplitudes[i - 1] * maxAmp
+            val curTop = centerY - amplitudes[i] * maxAmp
+            upperPath.quadraticTo(prevX, prevTop, midX, (prevTop + curTop) * 0.5f)
+            fillPath.quadraticTo(prevX, prevTop, midX, (prevTop + curTop) * 0.5f)
+
+            val prevBot = centerY + amplitudes[i - 1] * maxAmp
+            val curBot = centerY + amplitudes[i] * maxAmp
+            lowerPath.quadraticTo(prevX, prevBot, midX, (prevBot + curBot) * 0.5f)
+        }
+
+        val lastX = (points - 1) * stepX
+        val lastTop = centerY - amplitudes[points - 1] * maxAmp
+        val lastBot = centerY + amplitudes[points - 1] * maxAmp
+        upperPath.lineTo(lastX, lastTop)
+        lowerPath.lineTo(lastX, lastBot)
+        fillPath.lineTo(lastX, lastTop)
+        fillPath.lineTo(lastX, lastBot)
+
+        for (i in points - 2 downTo 0) {
+            val nextX = (i + 1) * stepX
+            val x = i * stepX
+            val midX = (nextX + x) * 0.5f
+            val nextBot = centerY + amplitudes[i + 1] * maxAmp
+            val curBot = centerY + amplitudes[i] * maxAmp
+            fillPath.quadraticTo(nextX, nextBot, midX, (nextBot + curBot) * 0.5f)
+        }
+        fillPath.lineTo(0f, firstYBot)
+        fillPath.close()
+
+        // Horizontal fade so both ends dissolve gracefully into the Now Playing backdrop
+        val strokeBrush = Brush.horizontalGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0f),
+                accentColor.copy(alpha = 0.78f),
+                accentColor.copy(alpha = 0.96f),
+                accentColor.copy(alpha = 0.78f),
+                accentColor.copy(alpha = 0f)
+            )
+        )
+        val fillBrush = Brush.verticalGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.24f),
+                accentColor.copy(alpha = 0.08f),
+                accentColor.copy(alpha = 0.24f)
+            )
+        )
+
+        // Subtle whisper-thin center axis line
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    SoftGrey.copy(alpha = if (isPlaying) 0.22f else 0.14f),
+                    Color.Transparent
+                )
+            ),
+            start = Offset(0f, centerY),
+            end = Offset(w, centerY),
+            strokeWidth = 1.dp.toPx()
+        )
+
+        // Soft glowing body between mirrored upper & lower curves
+        drawPath(path = fillPath, brush = fillBrush)
+
+        // Crisp mirrored waveform contour lines
+        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+        drawPath(path = upperPath, brush = strokeBrush, style = stroke)
+        drawPath(path = lowerPath, brush = strokeBrush, style = stroke)
     }
 }

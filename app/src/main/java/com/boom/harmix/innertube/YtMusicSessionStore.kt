@@ -48,7 +48,7 @@ data class YtMusicSession(
 class YtMusicSessionStore @Inject constructor(
     @ApplicationContext context: Context
 ) {
-    private val prefs = context.getSharedPreferences("harmix_ytm_session", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _session = MutableStateFlow(load())
     val session: StateFlow<YtMusicSession?> = _session.asStateFlow()
@@ -56,12 +56,45 @@ class YtMusicSessionStore @Inject constructor(
     private val _syncHistoryEnabled = MutableStateFlow(prefs.getBoolean(KEY_SYNC_HISTORY, true))
     val syncHistoryEnabled: StateFlow<Boolean> = _syncHistoryEnabled.asStateFlow()
 
+    private val _audioQuality = MutableStateFlow(
+        AudioQuality.fromId(prefs.getString(KEY_AUDIO_QUALITY, AudioQuality.HIGH.id))
+    )
+    val audioQuality: StateFlow<AudioQuality> = _audioQuality.asStateFlow()
+
+    private val _songCacheEnabled = MutableStateFlow(prefs.getBoolean(KEY_SONG_CACHE_ENABLED, false))
+    val songCacheEnabled: StateFlow<Boolean> = _songCacheEnabled.asStateFlow()
+
+    private val _songCacheLimitMb = MutableStateFlow(
+        prefs.getInt(KEY_SONG_CACHE_LIMIT_MB, DEFAULT_SONG_CACHE_LIMIT_MB)
+            .coerceIn(MIN_SONG_CACHE_LIMIT_MB, MAX_SONG_CACHE_LIMIT_MB)
+    )
+    val songCacheLimitMb: StateFlow<Int> = _songCacheLimitMb.asStateFlow()
+
     val current: YtMusicSession?
         get() = _session.value
 
     fun setSyncHistoryEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SYNC_HISTORY, enabled).apply()
         _syncHistoryEnabled.value = enabled
+    }
+
+    fun setAudioQuality(quality: AudioQuality) {
+        if (_audioQuality.value == quality) return
+        prefs.edit().putString(KEY_AUDIO_QUALITY, quality.id).apply()
+        _audioQuality.value = quality
+    }
+
+    fun setSongCacheEnabled(enabled: Boolean) {
+        if (_songCacheEnabled.value == enabled) return
+        prefs.edit().putBoolean(KEY_SONG_CACHE_ENABLED, enabled).apply()
+        _songCacheEnabled.value = enabled
+    }
+
+    fun setSongCacheLimitMb(limitMb: Int) {
+        val clamped = limitMb.coerceIn(MIN_SONG_CACHE_LIMIT_MB, MAX_SONG_CACHE_LIMIT_MB)
+        if (_songCacheLimitMb.value == clamped) return
+        prefs.edit().putInt(KEY_SONG_CACHE_LIMIT_MB, clamped).apply()
+        _songCacheLimitMb.value = clamped
     }
 
     fun isMigrationMarkedDone(uid: String): Boolean =
@@ -72,8 +105,9 @@ class YtMusicSessionStore @Inject constructor(
     }
 
     fun save(session: YtMusicSession) {
+        val encryptedCookie = SessionCrypto.encrypt(session.cookie)
         prefs.edit()
-            .putString(KEY_COOKIE, session.cookie)
+            .putString(KEY_COOKIE, encryptedCookie)
             .putString(KEY_VISITOR_DATA, session.visitorData)
             .putString(KEY_DATA_SYNC_ID, session.dataSyncId)
             .putString(KEY_PAGE_ID, session.pageId)
@@ -122,6 +156,9 @@ class YtMusicSessionStore @Inject constructor(
         val anonVisitor = anonymousVisitorData()
         val syncHistory = _syncHistoryEnabled.value
         val preferredClient = preferredAudioClient()
+        val audioQuality = _audioQuality.value
+        val cacheEnabled = _songCacheEnabled.value
+        val cacheLimitMb = _songCacheLimitMb.value
         prefs.edit()
             .remove(KEY_COOKIE)
             .remove(KEY_VISITOR_DATA)
@@ -134,6 +171,9 @@ class YtMusicSessionStore @Inject constructor(
             .remove(KEY_ACCOUNT_EMAIL)
             .remove(KEY_ACCOUNT_AVATAR)
             .putBoolean(KEY_SYNC_HISTORY, syncHistory)
+            .putString(KEY_AUDIO_QUALITY, audioQuality.id)
+            .putBoolean(KEY_SONG_CACHE_ENABLED, cacheEnabled)
+            .putInt(KEY_SONG_CACHE_LIMIT_MB, cacheLimitMb)
             .apply()
         if (anonVisitor != null) {
             prefs.edit().putString(KEY_ANON_VISITOR_DATA, anonVisitor).apply()
@@ -145,7 +185,19 @@ class YtMusicSessionStore @Inject constructor(
     }
 
     private fun load(): YtMusicSession? {
-        val cookie = prefs.getString(KEY_COOKIE, null)?.takeIf { it.isNotBlank() } ?: return null
+        val rawStoredCookie = prefs.getString(KEY_COOKIE, null)?.takeIf { it.isNotBlank() } ?: return null
+        val cookie = SessionCrypto.decrypt(rawStoredCookie)?.takeIf { it.isNotBlank() }
+        if (cookie == null) {
+            prefs.edit().remove(KEY_COOKIE).apply()
+            return null
+        }
+        // Seamless one-time migration from legacy plaintext cookie to Android Keystore encryption
+        if (!SessionCrypto.isEncrypted(rawStoredCookie)) {
+            val reEncrypted = SessionCrypto.encrypt(cookie)
+            if (SessionCrypto.isEncrypted(reEncrypted)) {
+                prefs.edit().putString(KEY_COOKIE, reEncrypted).apply()
+            }
+        }
         return YtMusicSession(
             cookie = cookie,
             visitorData = prefs.getString(KEY_VISITOR_DATA, null),
@@ -160,20 +212,28 @@ class YtMusicSessionStore @Inject constructor(
         )
     }
 
-    private companion object {
-        const val KEY_COOKIE = "cookie"
-        const val KEY_VISITOR_DATA = "visitor_data"
-        const val KEY_ANON_VISITOR_DATA = "anon_visitor_data"
-        const val KEY_DATA_SYNC_ID = "data_sync_id"
-        const val KEY_PAGE_ID = "page_id"
-        const val KEY_AUTH_USER = "auth_user"
-        const val KEY_CLIENT_VERSION = "client_version"
-        const val KEY_ACCOUNT_NAME = "account_name"
-        const val KEY_ACCOUNT_HANDLE = "account_handle"
-        const val KEY_ACCOUNT_EMAIL = "account_email"
-        const val KEY_ACCOUNT_AVATAR = "account_avatar"
-        const val KEY_SYNC_HISTORY = "sync_history_enabled"
-        const val KEY_MIGRATED_PREFIX = "migrated_firestore_"
-        const val KEY_PREFERRED_AUDIO_CLIENT = "preferred_audio_client"
+    companion object {
+        const val PREFS_NAME = "harmix_ytm_session"
+        const val DEFAULT_SONG_CACHE_LIMIT_MB = 1024
+        const val MIN_SONG_CACHE_LIMIT_MB = 256
+        const val MAX_SONG_CACHE_LIMIT_MB = 4096
+
+        private const val KEY_COOKIE = "cookie"
+        private const val KEY_VISITOR_DATA = "visitor_data"
+        private const val KEY_ANON_VISITOR_DATA = "anon_visitor_data"
+        private const val KEY_DATA_SYNC_ID = "data_sync_id"
+        private const val KEY_PAGE_ID = "page_id"
+        private const val KEY_AUTH_USER = "auth_user"
+        private const val KEY_CLIENT_VERSION = "client_version"
+        private const val KEY_ACCOUNT_NAME = "account_name"
+        private const val KEY_ACCOUNT_HANDLE = "account_handle"
+        private const val KEY_ACCOUNT_EMAIL = "account_email"
+        private const val KEY_ACCOUNT_AVATAR = "account_avatar"
+        private const val KEY_SYNC_HISTORY = "sync_history_enabled"
+        private const val KEY_MIGRATED_PREFIX = "migrated_firestore_"
+        private const val KEY_PREFERRED_AUDIO_CLIENT = "preferred_audio_client"
+        private const val KEY_AUDIO_QUALITY = "audio_quality"
+        private const val KEY_SONG_CACHE_ENABLED = "song_cache_enabled"
+        private const val KEY_SONG_CACHE_LIMIT_MB = "song_cache_limit_mb"
     }
 }

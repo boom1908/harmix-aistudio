@@ -62,6 +62,9 @@ class InnertubeClient @Inject constructor(
     @Volatile
     private var cachedPlayerAnonVisitorData: String? = null
 
+    @Volatile
+    private var cachedSignatureTimestamp: Int? = null
+
     private val failedAudioClients = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val cachedHlsFallbacks = java.util.concurrent.ConcurrentHashMap<String, ResolvedAudioStream>()
 
@@ -75,6 +78,13 @@ class InnertubeClient @Inject constructor(
         val clientName: String,
         val headers: Map<String, String> = mapOf("User-Agent" to userAgent),
         val isHls: Boolean = false
+    )
+
+    data class PlaybackTrackingData(
+        val playbackUrl: String,
+        val watchtimeUrl: String?,
+        val atrUrl: String?,
+        val atrDelaySeconds: Long = 5L
     )
 
     /**
@@ -235,8 +245,10 @@ class InnertubeClient @Inject constructor(
                     )
                 }
 
-                // Try candidate direct URLs in quality order (audio-only first, then muxed fallback)
-                val candidates = rankDirectAudioUrls(adaptiveFormats) + rankDirectAudioUrls(muxedFormats)
+                // Try candidate direct URLs ranked by user's selected AudioQuality (audio-only first)
+                val quality = sessionStore.audioQuality.value
+                val candidates = rankDirectAudioUrls(adaptiveFormats, quality) +
+                    rankDirectAudioUrls(muxedFormats, quality)
                 if (candidates.isEmpty()) {
                     failureSummary.add("${profile.profileId}=CIPHER_ONLY")
                     continue
@@ -352,7 +364,10 @@ class InnertubeClient @Inject constructor(
         return headers
     }
 
-    private fun rankDirectAudioUrls(formats: kotlinx.serialization.json.JsonArray?): List<String> {
+    private fun rankDirectAudioUrls(
+        formats: kotlinx.serialization.json.JsonArray?,
+        quality: AudioQuality = AudioQuality.HIGH
+    ): List<String> {
         if (formats == null) return emptyList()
         val scored = mutableListOf<Pair<Int, String>>()
 
@@ -364,14 +379,39 @@ class InnertubeClient @Inject constructor(
             val bitrate = obj["averageBitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 ?: obj["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 ?: 0
+            val kbps = bitrate / 1_000
             val itag = obj["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            val isOpus = mime.contains("audio/webm") && mime.contains("opus")
+            val isM4a = mime.contains("audio/mp4") || itag == 140 || itag == 141 || itag == 139
 
-            // Prefer direct audio-only m4a (140/141) & webm/opus (251/250/249), then muxed mp4 (18)
-            var score = bitrate / 1_000
-            if (isAudioOnly) score += 10_000
-            if (mime.contains("audio/mp4") || itag == 140 || itag == 141) score += 2_000
-            if (mime.contains("audio/webm") && mime.contains("opus")) score += 1_800
+            var score = if (isAudioOnly) 10_000 else 0
             if (itag == 18) score += 500
+
+            when (quality) {
+                AudioQuality.HIGH -> {
+                    // Prefer Opus (itag 251 ~160kbps) over standard AAC 140 (~128kbps),
+                    // while letting 256kbps Premium AAC (itag 141) win when available.
+                    score += kbps * 10
+                    if (isOpus) score += 2_600
+                    else if (isM4a) score += 2_100
+                    if (itag == 141) score += 1_200
+                    if (itag == 251) score += 600
+                }
+                AudioQuality.NORMAL -> {
+                    // Target ~128 kbps balanced stream (itag 140 AAC or itag 250/251 Opus)
+                    val targetKbps = 128
+                    score += 3_000 - kotlin.math.abs(kbps - targetKbps) * 18
+                    if (isOpus) score += 500
+                    else if (isM4a) score += 450
+                }
+                AudioQuality.DATA_SAVER -> {
+                    // Target lowest-data audio-only stream (~48–70 kbps: itag 249/250/139)
+                    val effectiveKbps = if (kbps > 0) kbps else 128
+                    score += 4_000 - effectiveKbps * 20
+                    if (isOpus) score += 600 // Opus sounds noticeably cleaner at 48-64 kbps
+                    else if (isM4a) score += 300
+                }
+            }
 
             scored.add(score to url)
         }
@@ -477,6 +517,9 @@ class InnertubeClient @Inject constructor(
         val authUser = CONFIG_SESSION_INDEX.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "0"
         val visitorData = CONFIG_VISITOR_DATA.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
         val clientVersion = CONFIG_CLIENT_VERSION.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+        CONFIG_STS.find(html)?.groupValues?.get(1)?.toIntOrNull()?.let { sts ->
+            cachedSignatureTimestamp = sts
+        }
 
         YtMusicSession(
             cookie = cookie,
@@ -513,7 +556,7 @@ class InnertubeClient @Inject constructor(
     suspend fun search(
         query: String,
         filter: InnertubeSearchFilter = InnertubeSearchFilter.ALL,
-        useAuth: Boolean = false
+        useAuth: Boolean = isSignedIn
     ): JsonObject = postMusic("search", useAuth = useAuth) {
         put("query", query)
         filter.params?.let { put("params", it) }
@@ -648,53 +691,193 @@ class InnertubeClient @Inject constructor(
         }
 
     /**
-     * Reports playback start to YouTube Music's `videostatsPlaybackUrl` so played tracks
-     * sync into the user's real YouTube Music Listening History (`FEmusic_history`).
+     * Fetches the current YouTube Music player `signatureTimestamp` (`STS`) once per process.
+     * Required by `/youtubei/v1/player` on `WEB_REMIX` to return the `playbackTracking` block.
      */
-    suspend fun reportPlaybackHistory(videoId: String) = withContext(Dispatchers.IO) {
-        val session = sessionStore.current?.takeIf { it.isSignedIn } ?: return@withContext
+    suspend fun getSignatureTimestamp(): Int? = withContext(Dispatchers.IO) {
+        cachedSignatureTimestamp?.let { return@withContext it }
+        val session = sessionStore.current?.takeIf { it.isSignedIn }
+        val reqBuilder = Request.Builder()
+            .url("$MUSIC_ORIGIN/")
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Accept-Language", acceptLanguageHeader())
+        if (session != null) {
+            reqBuilder.header("Cookie", session.cookie)
+            buildAuthHeader(session.cookie)?.let { reqBuilder.header("Authorization", it) }
+        }
+        val html = runCatching {
+            http.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                resp.body?.string().orEmpty()
+            }
+        }.getOrDefault("")
+
+        CONFIG_STS.find(html)?.groupValues?.get(1)?.toIntOrNull()?.let { sts ->
+            cachedSignatureTimestamp = sts
+            return@withContext sts
+        }
+
+        // Fallback: read `signatureTimestamp` directly from the player JS bundle referenced in HTML
+        val jsPath = CONFIG_JS_URL.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+            ?: return@withContext null
+        val jsUrl = if (jsPath.startsWith("http")) jsPath else "$MUSIC_ORIGIN$jsPath"
+        val jsBody = runCatching {
+            http.newCall(
+                Request.Builder()
+                    .url(jsUrl)
+                    .header("User-Agent", WEB_USER_AGENT)
+                    .build()
+            ).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                resp.body?.string().orEmpty()
+            }
+        }.getOrDefault("")
+
+        JS_STS.find(jsBody)?.groupValues?.get(1)?.toIntOrNull()?.also { sts ->
+            cachedSignatureTimestamp = sts
+        }
+    }
+
+    fun newPlaybackCpn(): String = randomCpn()
+
+    /**
+     * Requests `playbackTracking` URLs (`videostatsPlaybackUrl`, `videostatsWatchtimeUrl`,
+     * `atrUrl`) from YouTube Music's `WEB_REMIX` `/player` endpoint, matching BitChord's
+     * exact `playbackContext.contentPlaybackContext` + `signatureTimestamp` payload.
+     */
+    suspend fun fetchPlaybackTracking(videoId: String): PlaybackTrackingData? = withContext(Dispatchers.IO) {
+        if (!isSignedIn || videoId.isBlank()) return@withContext null
+        val sts = getSignatureTimestamp()
         val playerResp = runCatching {
             postMusic("player", useAuth = true) {
                 put("videoId", videoId)
                 put("contentCheckOk", true)
                 put("racyCheckOk", true)
+                putJsonObject("playbackContext") {
+                    putJsonObject("contentPlaybackContext") {
+                        put("html5Preference", "HTML5_PREF_WANTS")
+                        put("referer", "$MUSIC_ORIGIN/watch?v=$videoId")
+                        if (sts != null) {
+                            put("signatureTimestamp", sts)
+                        }
+                    }
+                }
             }
-        }.getOrNull() ?: return@withContext
+        }.onFailure { err ->
+            AppLogger.w(TAG, "fetchPlaybackTracking failed for $videoId: ${err.message}")
+        }.getOrNull() ?: return@withContext null
 
-        val baseUrl = playerResp["playbackTracking"]?.jsonObject
-            ?.get("videostatsPlaybackUrl")?.jsonObject
+        val tracking = playerResp["playbackTracking"]?.jsonObject ?: return@withContext null
+        val playbackUrl = tracking["videostatsPlaybackUrl"]?.jsonObject
             ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.isNotBlank() }
-            ?: return@withContext
+            ?: return@withContext null
+        val watchtimeUrl = tracking["videostatsWatchtimeUrl"]?.jsonObject
+            ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+        val atrObj = tracking["atrUrl"]?.jsonObject
+        val atrUrl = atrObj?.get("baseUrl")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val atrDelay = atrObj?.get("elapsedMediaTimeSeconds")?.jsonPrimitive?.contentOrNull
+            ?.toLongOrNull()?.coerceIn(2L, 30L) ?: 5L
 
-        val cpn = randomCpn()
-        val clientVersion = session.clientVersion ?: DEFAULT_WEB_REMIX_VERSION
-        val trackingUrl = baseUrl.toHttpUrlOrNull()?.newBuilder()
-            ?.addQueryParameter("ver", "2")
-            ?.addQueryParameter("c", "WEB_REMIX")
-            ?.addQueryParameter("cver", clientVersion)
+        PlaybackTrackingData(
+            playbackUrl = playbackUrl,
+            watchtimeUrl = watchtimeUrl,
+            atrUrl = atrUrl,
+            atrDelaySeconds = atrDelay
+        )
+    }
+
+    /** Step 1 of 3: registers the track play in YouTube Music Listening History. */
+    suspend fun pingPlaybackStart(baseUrl: String, cpn: String): Int =
+        pingStats(baseUrl, cpn) {}
+
+    /** Step 2 of 3: confirms the play actually progressed past initial playback start. */
+    suspend fun pingAtr(baseUrl: String, cpn: String): Int = withContext(Dispatchers.IO) {
+        val session = sessionStore.current?.takeIf { it.isSignedIn } ?: return@withContext -1
+        val url = baseUrl.toHttpUrlOrNull()?.newBuilder()
             ?.addQueryParameter("cpn", cpn)
             ?.build()
-            ?: return@withContext
+            ?: return@withContext -1
+        val reqBuilder = Request.Builder().url(url).get()
+        applyStatsHeaders(reqBuilder, session)
+        runCatching {
+            http.newCall(reqBuilder.build()).execute().use { it.code }
+        }.getOrDefault(-1)
+    }
 
-        val reqBuilder = Request.Builder()
-            .url(trackingUrl)
-            .get()
-            .header("User-Agent", WEB_USER_AGENT)
+    /** Step 3 of 3: reports watched seconds periodically and with `final=1` when ending/switching. */
+    suspend fun pingWatchtime(
+        baseUrl: String,
+        cpn: String,
+        seconds: Long,
+        final: Boolean = false
+    ): Int = pingStats(baseUrl, cpn) {
+        addQueryParameter("st", "0")
+        addQueryParameter("et", seconds.toString())
+        addQueryParameter("cmt", seconds.toString())
+        addQueryParameter("state", if (final) "paused" else "playing")
+        if (final) addQueryParameter("final", "1")
+    }
+
+    private suspend fun pingStats(
+        baseUrl: String,
+        cpn: String,
+        extras: okhttp3.HttpUrl.Builder.() -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        val session = sessionStore.current?.takeIf { it.isSignedIn } ?: return@withContext -1
+        val clientVersion = session.clientVersion ?: DEFAULT_WEB_REMIX_VERSION
+        val locale = Locale.getDefault()
+        val hl = locale.language.ifBlank { "en" }
+        val cr = locale.country.ifBlank { "US" }
+        val urlBuilder = baseUrl.toHttpUrlOrNull()?.newBuilder() ?: return@withContext -1
+        urlBuilder
+            .addQueryParameter("ver", "2")
+            .addQueryParameter("c", "WEB_REMIX")
+            .addQueryParameter("cver", clientVersion)
+            .addQueryParameter("cpn", cpn)
+            .addQueryParameter("cplayer", "UNIPLAYER")
+            .addQueryParameter("cbr", "Chrome")
+            .addQueryParameter("cbrver", "141.0.0.0")
+            .addQueryParameter("cos", "Windows")
+            .addQueryParameter("cosver", "10.0")
+            .addQueryParameter("hl", hl)
+            .addQueryParameter("cr", cr)
+        urlBuilder.extras()
+
+        val reqBuilder = Request.Builder().url(urlBuilder.build()).get()
+        applyStatsHeaders(reqBuilder, session)
+        runCatching {
+            http.newCall(reqBuilder.build()).execute().use { it.code }
+        }.getOrDefault(-1)
+    }
+
+    private fun applyStatsHeaders(reqBuilder: Request.Builder, session: YtMusicSession) {
+        reqBuilder
+            .header("X-Origin", MUSIC_ORIGIN)
             .header("Origin", MUSIC_ORIGIN)
             .header("Referer", "$MUSIC_ORIGIN/")
+            .header("User-Agent", WEB_USER_AGENT)
             .header("Cookie", session.cookie)
             .header("X-Goog-AuthUser", session.authUser)
-
-        buildAuthHeader(session.cookie)?.let { reqBuilder.header("Authorization", it) }
-
-        runCatching {
-            http.newCall(reqBuilder.build()).execute().use { resp ->
-                AppLogger.d(TAG, "Reported YT Music playback history for $videoId (HTTP ${resp.code})")
-            }
-        }.onFailure {
-            AppLogger.w(TAG, "Failed reporting YT Music playback history for $videoId", it)
+        session.visitorData?.takeIf { it.isNotBlank() }?.let {
+            reqBuilder.header("X-Goog-Visitor-Id", it)
         }
+        val pageId = session.pageId?.takeIf {
+            it.isNotBlank() && delegationRejectedForCookie != session.cookie
+        }
+        if (pageId != null) {
+            reqBuilder.header("X-Goog-PageId", pageId)
+        }
+        buildAuthHeader(session.cookie)?.let { reqBuilder.header("Authorization", it) }
+    }
+
+    /** Backwards-compatible helper used for single-shot reporting when needed. */
+    suspend fun reportPlaybackHistory(videoId: String) {
+        val tracking = fetchPlaybackTracking(videoId) ?: return
+        val cpn = newPlaybackCpn()
+        val code = pingPlaybackStart(tracking.playbackUrl, cpn)
+        AppLogger.d(TAG, "Reported YT Music playback start for $videoId (HTTP $code)")
     }
 
     private suspend fun postMusic(
@@ -921,6 +1104,9 @@ class InnertubeClient @Inject constructor(
         private val CONFIG_SESSION_INDEX = Regex(""""SESSION_INDEX"\s*:\s*"?(\d+)""")
         private val CONFIG_VISITOR_DATA = Regex(""""VISITOR_DATA"\s*:\s*"([^"]+)"""")
         private val CONFIG_CLIENT_VERSION = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
+        private val CONFIG_STS = Regex(""""STS"\s*:\s*(\d+)""")
+        private val CONFIG_JS_URL = Regex(""""jsUrl"\s*:\s*"([^"]+\.js)"""")
+        private val JS_STS = Regex("""signatureTimestamp\s*:\s*(\d+)""")
 
         private val AUDIO_PLAYER_CLIENTS = listOf(
             // 1. VisionOS Safari (fastest direct stream + HLS without PO token / bot-check)

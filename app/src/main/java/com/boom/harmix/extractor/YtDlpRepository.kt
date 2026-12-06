@@ -149,6 +149,11 @@ class YtDlpRepository @Inject constructor(
         }
     }
 
+    /** Clears in-memory resolved stream URLs (e.g., when switching Audio Quality). */
+    fun clearStreamUrlCache() {
+        cache.clear()
+    }
+
     suspend fun getAudioStreamUrl(videoIdOrUrl: String): AudioStreamResult =
         withContext(Dispatchers.IO) { getAudioStreamUrlBlocking(videoIdOrUrl) }
 
