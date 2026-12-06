@@ -26,6 +26,7 @@ import com.boom.harmix.ui.theme.SoftGrey
 import com.boom.harmix.updater.AppUpdateInfo
 import com.boom.harmix.updater.UpdateUiState
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun AppUpdateDialog(
@@ -38,7 +39,7 @@ fun AppUpdateDialog(
         is UpdateUiState.Available -> {
             val info = state.info
             val sizeMb = if (info.apkSizeBytes > 0L) {
-                " · %.1f MB".format(info.apkSizeBytes / (1024f * 1024f))
+                String.format(Locale.US, " · %.1f MB", info.apkSizeBytes / (1024f * 1024f))
             } else {
                 ""
             }
@@ -115,7 +116,7 @@ fun AppUpdateDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = "$pct% (%.1f MB)".format(mbDone),
+                                text = String.format(Locale.US, "%d%% (%.1f MB)", pct, mbDone),
                                 color = SoftGrey,
                                 style = MaterialTheme.typography.bodySmall
                             )
