@@ -84,14 +84,17 @@ class InnertubeClient @Inject constructor(
     fun markAudioClientFailed(clientName: String) {
         if (clientName.isBlank()) return
         failedAudioClients[clientName] = System.currentTimeMillis() + CLIENT_COOLDOWN_MS
-        AppLogger.w(TAG, "Demoting audio client $clientName for 10m after playback HTTP failure")
+        AppLogger.w(TAG, "Demoting audio client $clientName for 15m after playback HTTP failure")
     }
 
     /**
      * Resolves a verified direct progressive audio stream URL using YouTube InnerTube player
-     * clients. Keeps unauthenticated clients isolated from WEB_REMIX cookies/visitorData,
-     * passes real SAPISIDHASH cookies to TV/embedded clients when signed in, and probes each
-     * candidate with a real GET request (reading audio bytes) so ExoPlayer does not hit 403.
+     * clients (BitChord / Metrolist / Prism strategy):
+     * - Prioritizes the last proven-working client first (e.g., VISIONOS) so tracks resolve
+     *   in a single round-trip with zero wasted retries or log noise.
+     * - Automatically demotes clients that return LOGIN_REQUIRED, UNPLAYABLE, ERROR, or 403.
+     * - Keeps unauthenticated clients isolated from WEB_REMIX cookies/visitorData.
+     * - Probes each candidate with a bounded 64KB range GET matching ChunkedDataSource.
      */
     fun resolveAudioStreamBlocking(videoId: String): ResolvedAudioStream? {
         if (videoId.isBlank()) return null
@@ -100,12 +103,23 @@ class InnertubeClient @Inject constructor(
         val gl = locale.country.ifBlank { "US" }
         val session = sessionStore.current?.takeIf { it.isSignedIn }
         val now = System.currentTimeMillis()
+        val preferredId = sessionStore.preferredAudioClient()
 
-        // Try healthy clients first, then cooled-down clients as a last resort
-        val orderedProfiles = AUDIO_PLAYER_CLIENTS.sortedBy { profile ->
-            val cooldownUntil = failedAudioClients[profile.profileId] ?: 0L
-            if (cooldownUntil > now) 1 else 0
-        }
+        // Order: 1) sticky preferred healthy client, 2) other healthy clients, 3) cooled-down clients
+        val orderedProfiles = AUDIO_PLAYER_CLIENTS.sortedWith(
+            compareBy<AudioPlayerProfile>(
+                { profile ->
+                    val cooldownUntil = failedAudioClients[profile.profileId] ?: 0L
+                    when {
+                        cooldownUntil > now -> 2
+                        profile.profileId == preferredId -> 0
+                        else -> 1
+                    }
+                }
+            )
+        )
+
+        val failureSummary = mutableListOf<String>()
 
         for (profile in orderedProfiles) {
             if (profile.requiresAuth && session == null) continue
@@ -166,7 +180,8 @@ class InnertubeClient @Inject constructor(
 
                 val respJson = http.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        AppLogger.w(TAG, "Audio player ${profile.profileId} HTTP ${resp.code} for $videoId")
+                        failureSummary.add("${profile.profileId}=HTTP_${resp.code}")
+                        failedAudioClients[profile.profileId] = now + CLIENT_COOLDOWN_MS
                         return@use null
                     }
                     val raw = resp.body?.string().orEmpty()
@@ -189,7 +204,11 @@ class InnertubeClient @Inject constructor(
                 if (status != "OK") {
                     val reason = respJson["playabilityStatus"]?.jsonObject
                         ?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    AppLogger.w(TAG, "Audio player ${profile.profileId} status=$status ($reason) for $videoId")
+                    failureSummary.add("${profile.profileId}=$status")
+                    AppLogger.d(TAG, "Audio player ${profile.profileId} skipped ($status: $reason) for $videoId")
+                    if (status == "LOGIN_REQUIRED" || status == "UNPLAYABLE" || status == "ERROR") {
+                        failedAudioClients[profile.profileId] = now + CLIENT_COOLDOWN_MS
+                    }
                     continue
                 }
 
@@ -219,12 +238,14 @@ class InnertubeClient @Inject constructor(
                 // Try candidate direct URLs in quality order (audio-only first, then muxed fallback)
                 val candidates = rankDirectAudioUrls(adaptiveFormats) + rankDirectAudioUrls(muxedFormats)
                 if (candidates.isEmpty()) {
-                    AppLogger.w(TAG, "Audio player ${profile.profileId} had no un-ciphered direct URL for $videoId")
+                    failureSummary.add("${profile.profileId}=CIPHER_ONLY")
                     continue
                 }
 
-                for (candidateUrl in candidates.take(3)) {
+                for (candidateUrl in candidates.take(2)) {
                     if (verifyStreamUrlPlayable(candidateUrl, streamHeaders, "${profile.profileId}/$videoId")) {
+                        failedAudioClients.remove(profile.profileId)
+                        sessionStore.savePreferredAudioClient(profile.profileId)
                         AppLogger.i(TAG, "Resolved audio for $videoId via ${profile.profileId}")
                         return ResolvedAudioStream(
                             url = candidateUrl,
@@ -236,11 +257,14 @@ class InnertubeClient @Inject constructor(
                         )
                     }
                 }
-                AppLogger.w(TAG, "Audio player ${profile.profileId} URLs failed GET probe for $videoId; trying next")
+                failureSummary.add("${profile.profileId}=PROBE_FAIL")
+                failedAudioClients[profile.profileId] = now + CLIENT_COOLDOWN_MS
             } catch (e: Exception) {
-                AppLogger.w(TAG, "Audio player ${profile.profileId} error for $videoId: ${e.message}")
+                failureSummary.add("${profile.profileId}=ERR")
+                AppLogger.d(TAG, "Audio player ${profile.profileId} error for $videoId: ${e.message}")
             }
         }
+        AppLogger.w(TAG, "All InnerTube audio clients skipped for $videoId (${failureSummary.joinToString(", ")})")
         return null
     }
 
@@ -355,8 +379,8 @@ class InnertubeClient @Inject constructor(
     }
 
     /**
-     * Probes a candidate stream URL with an actual GET request matching ExoPlayer's first read
-     * (no 2-byte trick) and verifies we receive HTTP 200/206 plus real non-HTML audio bytes.
+     * Probes a candidate stream URL with a bounded 64KB range GET matching ChunkedDataSource
+     * and verifies we receive HTTP 200/206 plus real non-HTML audio bytes.
      */
     fun verifyStreamUrlPlayable(
         url: String,
@@ -364,29 +388,28 @@ class InnertubeClient @Inject constructor(
         label: String = "stream"
     ): Boolean {
         return runCatching {
-            val reqBuilder = Request.Builder().url(url).get()
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .get()
+                .header("Range", "bytes=0-65535")
             headers.forEach { (k, v) -> reqBuilder.header(k, v) }
             http.newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code != 200 && resp.code != 206) {
-                    AppLogger.w(TAG, "Stream probe [$label] returned HTTP ${resp.code}")
+                    AppLogger.d(TAG, "Stream probe [$label] returned HTTP ${resp.code}")
                     return@use false
                 }
                 val contentType = resp.header("Content-Type").orEmpty().lowercase()
                 if (contentType.contains("text/html")) {
-                    AppLogger.w(TAG, "Stream probe [$label] returned HTML instead of audio")
+                    AppLogger.d(TAG, "Stream probe [$label] returned HTML instead of audio")
                     return@use false
                 }
                 val source = resp.body?.source() ?: return@use false
                 val buf = ByteArray(2048)
                 val bytesRead = source.read(buf, 0, buf.size)
-                if (bytesRead <= 0) {
-                    AppLogger.w(TAG, "Stream probe [$label] returned 0 bytes")
-                    return@use false
-                }
-                true
+                bytesRead > 0
             }
         }.onFailure { err ->
-            AppLogger.w(TAG, "Stream probe [$label] failed: ${err.message}")
+            AppLogger.d(TAG, "Stream probe [$label] failed: ${err.message}")
         }.getOrDefault(false)
     }
 
@@ -696,16 +719,18 @@ class InnertubeClient @Inject constructor(
             )
         } catch (e: InnerTubeHttpException) {
             if (shouldTryDelegation && session != null && (e.code == 500 || e.code == 400)) {
-                AppLogger.w(TAG, "InnerTube $endpoint HTTP ${e.code} with pageId; switching session to direct auth")
-                val retryResult = executePostMusic(
+                // Immediately disable delegation before retrying so concurrent calls and
+                // future cold starts never trigger HTTP 500 again.
+                delegationRejectedForCookie = session.cookie
+                sessionStore.clearDelegatedPageId()
+                AppLogger.i(TAG, "Switched YT Music session to direct auth after HTTP ${e.code} on $endpoint")
+                executePostMusic(
                     endpoint = endpoint,
                     queryParams = queryParams,
                     session = session,
                     includeDelegatedPage = false,
                     buildBody = buildBody
                 )
-                delegationRejectedForCookie = session.cookie
-                retryResult
             } else {
                 throw e
             }
@@ -784,7 +809,13 @@ class InnertubeClient @Inject constructor(
             http.newCall(reqBuilder.build()).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    AppLogger.e(TAG, "InnerTube $endpoint HTTP ${response.code}: ${raw.take(180)}")
+                    val isAutoRecoverableDelegation =
+                        includeDelegatedPage && (response.code == 500 || response.code == 400)
+                    if (isAutoRecoverableDelegation) {
+                        AppLogger.d(TAG, "InnerTube $endpoint HTTP ${response.code} with pageId (switching to direct auth)")
+                    } else {
+                        AppLogger.e(TAG, "InnerTube $endpoint HTTP ${response.code}: ${raw.take(180)}")
+                    }
                     throw InnerTubeHttpException(
                         code = response.code,
                         message = "InnerTube $endpoint HTTP ${response.code}: ${raw.take(200)}"
@@ -871,13 +902,14 @@ class InnertubeClient @Inject constructor(
         private const val TAG = "HarmixInnerTube"
         const val MUSIC_ORIGIN = "https://music.youtube.com"
         private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
-        private const val CLIENT_COOLDOWN_MS = 10L * 60 * 1000
-        private const val DEFAULT_WEB_REMIX_VERSION = "1.20260301.01.00"
+        private const val CLIENT_COOLDOWN_MS = 15L * 60 * 1000
+        private const val DEFAULT_WEB_REMIX_VERSION = "1.20260707.12.00"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+                "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
         private const val TV_USER_AGENT =
-            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 " +
+                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15"
         private const val VISIONOS_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
                 "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
@@ -891,52 +923,7 @@ class InnertubeClient @Inject constructor(
         private val CONFIG_CLIENT_VERSION = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""")
 
         private val AUDIO_PLAYER_CLIENTS = listOf(
-            // 1. Clean ANDROID_VR (isolated from WEB_REMIX cookies/visitorData)
-            AudioPlayerProfile(
-                profileId = "ANDROID_VR",
-                clientName = "ANDROID_VR",
-                clientVersion = "1.61.48",
-                clientIdHeader = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-                deviceMake = "Oculus",
-                deviceModel = "Quest 3",
-                osName = "Android",
-                osVersion = "12L",
-                androidSdkVersion = 32
-            ),
-            // 2. Authenticated TVHTML5 (uses the user's real signed-in YouTube cookie + SAPISIDHASH)
-            AudioPlayerProfile(
-                profileId = "TVHTML5_AUTH",
-                clientName = "TVHTML5",
-                clientVersion = "7.20250319.10.00",
-                clientIdHeader = "7",
-                userAgent = TV_USER_AGENT,
-                supportsCookieAuth = true,
-                requiresAuth = true
-            ),
-            // 3. Embedded TV client (works both authenticated and signed-out)
-            AudioPlayerProfile(
-                profileId = "TVHTML5_SIMPLY_EMBEDDED",
-                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                clientVersion = "2.0",
-                clientIdHeader = "85",
-                userAgent = WEB_USER_AGENT,
-                isEmbedded = true,
-                supportsCookieAuth = true
-            ),
-            // 4. iOS client (requires exact iOS User-Agent preserved by OkHttpDataSource)
-            AudioPlayerProfile(
-                profileId = "IOS",
-                clientName = "IOS",
-                clientVersion = "20.10.4",
-                clientIdHeader = "5",
-                userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                deviceMake = "Apple",
-                deviceModel = "iPhone16,2",
-                osName = "iPhone",
-                osVersion = "18.3.2.22D82"
-            ),
-            // 5. VisionOS Safari client (often serves direct streams + HLS without PO token gating)
+            // 1. VisionOS Safari (fastest direct stream + HLS without PO token / bot-check)
             AudioPlayerProfile(
                 profileId = "VISIONOS",
                 clientName = "VISIONOS",
@@ -947,31 +934,66 @@ class InnertubeClient @Inject constructor(
                 osName = "visionOS",
                 osVersion = "1.0"
             ),
-            // 6. Legacy ANDROID_VR 1.43 (Quest 2)
+            // 2. ANDROID_VR 1.65.10 (BitChord/Metrolist 2026 version, isolated from WEB_REMIX cookies)
+            AudioPlayerProfile(
+                profileId = "ANDROID_VR",
+                clientName = "ANDROID_VR",
+                clientVersion = "1.65.10",
+                clientIdHeader = "28",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                deviceMake = "Oculus",
+                deviceModel = "Quest 3",
+                osName = "Android",
+                osVersion = "12L",
+                androidSdkVersion = 32
+            ),
+            // 3. iOS 21.29.1 (BitChord 2026 version, exact iOS User-Agent preserved by OkHttpDataSource)
+            AudioPlayerProfile(
+                profileId = "IOS",
+                clientName = "IOS",
+                clientVersion = "21.29.1",
+                clientIdHeader = "5",
+                userAgent = "com.google.ios.youtube/21.29.1 (iPhone16,2; U; CPU iOS 18_5 like Mac OS X;)",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.5.22F76"
+            ),
+            // 4. Authenticated TVHTML5 (BitChord 2026 Samsung SmartTV UA + real user cookie)
+            AudioPlayerProfile(
+                profileId = "TVHTML5_AUTH",
+                clientName = "TVHTML5",
+                clientVersion = "7.20260707.07.00",
+                clientIdHeader = "7",
+                userAgent = TV_USER_AGENT,
+                supportsCookieAuth = true,
+                requiresAuth = true
+            ),
+            // 5. Legacy ANDROID_VR 1.43 (Quest 3 Cronet UA)
             AudioPlayerProfile(
                 profileId = "ANDROID_VR_143",
                 clientName = "ANDROID_VR",
                 clientVersion = "1.43.32",
                 clientIdHeader = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 10; hollywood-user Build/QQ3A.200805.001) gzip",
+                userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
                 deviceMake = "Oculus",
-                deviceModel = "Quest 2",
+                deviceModel = "Quest 3",
                 osName = "Android",
-                osVersion = "10",
-                androidSdkVersion = 29
+                osVersion = "12",
+                androidSdkVersion = 32
             ),
-            // 7. Authenticated Web Embedded Player
+            // 6. Authenticated Web Embedded Player
             AudioPlayerProfile(
                 profileId = "WEB_EMBEDDED_AUTH",
                 clientName = "WEB_EMBEDDED_PLAYER",
-                clientVersion = "1.20250319.01.00",
+                clientVersion = "1.20260707.01.00",
                 clientIdHeader = "56",
                 userAgent = WEB_USER_AGENT,
                 isEmbedded = true,
                 supportsCookieAuth = true,
                 requiresAuth = true
             ),
-            // 8. Android Testsuite fallback
+            // 7. Android Testsuite fallback
             AudioPlayerProfile(
                 profileId = "ANDROID_TESTSUITE",
                 clientName = "ANDROID_TESTSUITE",

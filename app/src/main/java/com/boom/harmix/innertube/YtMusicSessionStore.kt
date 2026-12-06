@@ -98,9 +98,30 @@ class YtMusicSessionStore @Inject constructor(
 
     fun anonymousVisitorData(): String? = prefs.getString(KEY_ANON_VISITOR_DATA, null)
 
+    fun preferredAudioClient(): String? = prefs.getString(KEY_PREFERRED_AUDIO_CLIENT, null)
+
+    fun savePreferredAudioClient(profileId: String) {
+        if (profileId.isBlank()) return
+        if (prefs.getString(KEY_PREFERRED_AUDIO_CLIENT, null) != profileId) {
+            prefs.edit().putString(KEY_PREFERRED_AUDIO_CLIENT, profileId).apply()
+        }
+    }
+
+    /**
+     * Clears a rejected `pageId` from the saved session so direct auth is used immediately
+     * on every subsequent request and across cold restarts (eliminating repeated HTTP 500s).
+     */
+    fun clearDelegatedPageId() {
+        val currentSession = _session.value ?: return
+        if (currentSession.pageId.isNullOrBlank()) return
+        prefs.edit().remove(KEY_PAGE_ID).apply()
+        _session.value = currentSession.copy(pageId = null)
+    }
+
     fun clear() {
         val anonVisitor = anonymousVisitorData()
         val syncHistory = _syncHistoryEnabled.value
+        val preferredClient = preferredAudioClient()
         prefs.edit()
             .remove(KEY_COOKIE)
             .remove(KEY_VISITOR_DATA)
@@ -116,6 +137,9 @@ class YtMusicSessionStore @Inject constructor(
             .apply()
         if (anonVisitor != null) {
             prefs.edit().putString(KEY_ANON_VISITOR_DATA, anonVisitor).apply()
+        }
+        if (preferredClient != null) {
+            prefs.edit().putString(KEY_PREFERRED_AUDIO_CLIENT, preferredClient).apply()
         }
         _session.value = null
     }
@@ -150,5 +174,6 @@ class YtMusicSessionStore @Inject constructor(
         const val KEY_ACCOUNT_AVATAR = "account_avatar"
         const val KEY_SYNC_HISTORY = "sync_history_enabled"
         const val KEY_MIGRATED_PREFIX = "migrated_firestore_"
+        const val KEY_PREFERRED_AUDIO_CLIENT = "preferred_audio_client"
     }
 }

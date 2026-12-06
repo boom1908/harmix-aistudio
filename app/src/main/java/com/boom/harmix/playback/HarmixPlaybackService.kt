@@ -117,9 +117,10 @@ class HarmixPlaybackService : MediaLibraryService() {
         // CRITICAL: Do NOT call .setUserAgent(...) on OkHttpDataSource.Factory because Media3
         // overwrites dataSpec.httpRequestHeaders["User-Agent"] when factory userAgent != null.
         val okHttpFactory = OkHttpDataSource.Factory(streamHttpClient)
+        val chunkedFactory = ChunkedDataSource.Factory(okHttpFactory)
 
         val resolvingFactory = ResolvingDataSource.Factory(
-            DefaultDataSource.Factory(this, okHttpFactory),
+            DefaultDataSource.Factory(this, chunkedFactory),
             ResolvingDataSource.Resolver { dataSpec -> resolve(dataSpec) }
         )
 
