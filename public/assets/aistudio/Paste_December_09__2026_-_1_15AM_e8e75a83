@@ -1,0 +1,328 @@
+=== Harmix Diagnostic Log Report ===
+App: v0.1.34 (build 34)
+Device: TECNO TECNO LJ8 (Android 15, SDK 35)
+Generated: 2026-12-09 01:14:39
+
+--- App Event Buffer (47 entries) ---
+01:13:17.251 [D/HarmixInnerTube] Audio player VISIONOS skipped (UNPLAYABLE: Sign in to confirm you’re not a bot) for QFkL82O38Xk
+01:13:18.190 [I/HarmixInnerTube] Resolved audio for QFkL82O38Xk via ANDROID_VR
+01:13:19.119 [I/HarmixHistorySync] Synced YT Music history start for pMpTUqJMnzM (HTTP 204)
+01:13:21.779 [I/HarmixInnerTubeRepo] 2-way like=true synced to YT Music for pMpTUqJMnzM
+01:13:22.059 [D/HarmixHistorySync] YT Music watchtime 4s for pMpTUqJMnzM (final) (HTTP 204)
+01:13:22.358 [I/HarmixInnerTube] Resolved audio for egOv_cqIWXs via ANDROID_VR
+01:13:22.632 [I/HarmixHistorySync] Synced YT Music history start for QFkL82O38Xk (HTTP 204)
+01:13:24.091 [I/HarmixInnerTubeRepo] 2-way like=true synced to YT Music for QFkL82O38Xk
+01:13:24.187 [D/HarmixHistorySync] YT Music watchtime 1s for QFkL82O38Xk (final) (HTTP 204)
+01:13:24.735 [I/HarmixHistorySync] Synced YT Music history start for egOv_cqIWXs (HTTP 204)
+01:13:25.317 [D/HarmixHistorySync] YT Music watchtime 1s for egOv_cqIWXs (final) (HTTP 204)
+01:13:25.430 [I/HarmixInnerTube] Resolved audio for msjA3KVNH7g via ANDROID_VR
+01:13:25.786 [I/HarmixHistorySync] Synced YT Music history start for QFkL82O38Xk (HTTP 204)
+01:13:25.881 [I/HarmixInnerTubeRepo] 2-way like=false synced to YT Music for QFkL82O38Xk
+01:13:26.149 [D/HarmixHistorySync] YT Music watchtime 1s for QFkL82O38Xk (final) (HTTP 204)
+01:13:26.655 [I/HarmixHistorySync] Synced YT Music history start for egOv_cqIWXs (HTTP 204)
+01:13:27.199 [D/HarmixHistorySync] YT Music watchtime 1s for egOv_cqIWXs (final) (HTTP 204)
+01:13:27.588 [I/HarmixInnerTube] Resolved audio for z10BLYwETlM via ANDROID_VR
+01:13:27.721 [I/HarmixHistorySync] Synced YT Music history start for msjA3KVNH7g (HTTP 204)
+01:13:30.258 [D/HarmixHistorySync] YT Music watchtime 2s for msjA3KVNH7g (final) (HTTP 204)
+01:13:30.662 [I/HarmixInnerTube] Resolved audio for -s3TgBvo-vA via ANDROID_VR
+01:13:30.833 [I/HarmixHistorySync] Synced YT Music history start for z10BLYwETlM (HTTP 204)
+01:13:36.396 [D/HarmixHistorySync] YT Music ATR ping for z10BLYwETlM (HTTP 204)
+01:13:43.225 [I/HarmixAudioCache] Cleared song cache (98 entries removed)
+01:13:47.033 [D/HarmixHistorySync] YT Music watchtime 15s for z10BLYwETlM (final) (HTTP 204)
+01:13:47.422 [I/HarmixInnerTube] Resolved audio for pMpTUqJMnzM via ANDROID_VR
+01:13:50.013 [I/HarmixHistorySync] Synced YT Music history start for pMpTUqJMnzM (HTTP 204)
+01:13:57.590 [D/HarmixHistorySync] YT Music ATR ping for pMpTUqJMnzM (HTTP 204)
+01:14:00.386 [D/HarmixHistorySync] YT Music watchtime 7s for pMpTUqJMnzM (final) (HTTP 204)
+01:14:01.219 [I/HarmixHistorySync] Synced YT Music history start for z10BLYwETlM (HTTP 204)
+01:14:03.281 [D/HarmixHistorySync] YT Music watchtime 1s for z10BLYwETlM (final) (HTTP 204)
+01:14:04.028 [I/HarmixHistorySync] Synced YT Music history start for egOv_cqIWXs (HTTP 204)
+01:14:04.635 [D/HarmixHistorySync] YT Music watchtime 1s for egOv_cqIWXs (final) (HTTP 204)
+01:14:07.620 [I/HarmixHistorySync] Synced YT Music history start for QFkL82O38Xk (HTTP 204)
+01:14:09.962 [D/HarmixHistorySync] YT Music watchtime 2s for QFkL82O38Xk (final) (HTTP 204)
+01:14:10.521 [I/HarmixHistorySync] Synced YT Music history start for pMpTUqJMnzM (HTTP 204)
+01:14:13.654 [D/HarmixHistorySync] YT Music watchtime 3s for pMpTUqJMnzM (final) (HTTP 204)
+01:14:14.188 [I/HarmixHistorySync] Synced YT Music history start for z10BLYwETlM (HTTP 204)
+01:14:15.078 [D/HarmixHistorySync] YT Music watchtime 1s for z10BLYwETlM (final) (HTTP 204)
+01:14:15.497 [I/HarmixInnerTube] Resolved audio for 27QmkvKQLDk via ANDROID_VR
+01:14:15.519 [I/HarmixInnerTube] Resolved audio for zoBTw-1vzyY via ANDROID_VR
+01:14:20.581 [I/HarmixHistorySync] Synced YT Music history start for zoBTw-1vzyY (HTTP 204)
+01:14:23.099 [D/HarmixHistorySync] YT Music watchtime 3s for zoBTw-1vzyY (final) (HTTP 204)
+01:14:23.500 [I/HarmixInnerTube] Resolved audio for 6k2Pq-dV_gI via ANDROID_VR
+01:14:23.595 [I/HarmixInnerTube] Resolved audio for GJZAcj4P99g via ANDROID_VR
+01:14:26.594 [I/HarmixHistorySync] Synced YT Music history start for GJZAcj4P99g (HTTP 204)
+01:14:30.883 [D/HarmixHistorySync] YT Music ATR ping for GJZAcj4P99g (HTTP 204)
+
+--- Process Logcat ---
+--------- beginning of main
+12-09 01:14:11.630 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.653 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.654 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.654 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.667 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.667 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.667 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.685 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.685 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.685 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:11.705 I/ScrollPolicy(21633): BOOST_KSWAPD; duration: 0
+12-09 01:14:13.464 I/CCodecConfig(21633): query failed after returning 44 values (BAD_INDEX)
+12-09 01:14:13.467 W/Codec2Client(21633): query -- param skipped: index = 1342179345.
+12-09 01:14:13.467 W/Codec2Client(21633): query -- param skipped: index = 2415921170.
+12-09 01:14:13.467 W/Codec2Client(21633): query -- param skipped: index = 1610614798.
+12-09 01:14:13.486 I/MediaCodec(21633): [c2.mtk.vp9.decoder] setting surface generation to 22152202
+12-09 01:14:13.498 I/DMCodecAdapterFactory(21633): Creating an asynchronous MediaCodec adapter for track type audio
+12-09 01:14:13.498 I/MediaCodec(21633): pkgName_TYTY:com.boom.harmix
+12-09 01:14:13.507 I/hw-BpHwBinder(21633): onLastStrongRef automatically unlinking death recipients
+12-09 01:14:13.511 E/VideoTrack(21633):  Failed to find board-thmzone thermal zone
+12-09 01:14:13.527 I/CCodec  (21633): setting up 'default' as default (vendor) store
+12-09 01:14:13.536 I/CCodec  (21633): Created component [c2.android.opus.decoder]
+12-09 01:14:13.544 I/CCodecConfig(21633): query failed after returning 8 values (BAD_INDEX)
+12-09 01:14:13.553 I/MediaCodec(21633): MediaCodec will operate in async mode
+12-09 01:14:13.559 W/Codec2Client(21633): query -- param skipped: index = 1107298332.
+12-09 01:14:13.559 W/CCodec  (21633): This behavior is subject to change. It is recommended that app developers double check whether the requested max input size is in reasonable range.
+12-09 01:14:13.559 I/CCodecConfig(21633): query failed after returning 8 values (BAD_INDEX)
+12-09 01:14:13.561 W/Codec2Client(21633): query -- param skipped: index = 1342179345.
+12-09 01:14:13.561 W/Codec2Client(21633): query -- param skipped: index = 2415921170.
+12-09 01:14:13.565 I/CCodecBufferChannel(21633): [c2.android.opus.decoder#182] Created output block pool with allocatorID 16 => poolID 11497 - OK
+12-09 01:14:14.188 I/HarmixHistorySync(21633): Synced YT Music history start for z10BLYwETlM (HTTP 204)
+12-09 01:14:14.928 I/CCodecConfig(21633): query failed after returning 8 values (BAD_INDEX)
+12-09 01:14:14.929 W/Codec2Client(21633): query -- param skipped: index = 1342179345.
+12-09 01:14:14.929 W/Codec2Client(21633): query -- param skipped: index = 2415921170.
+12-09 01:14:15.496 I/HarmixInnerTube(21633): Resolved audio for 27QmkvKQLDk via ANDROID_VR
+12-09 01:14:15.519 I/HarmixInnerTube(21633): Resolved audio for zoBTw-1vzyY via ANDROID_VR
+12-09 01:14:15.756 I/hw-BpHwBinder(21633): onLastStrongRef automatically unlinking death recipients
+12-09 01:14:15.772 I/DMCodecAdapterFactory(21633): Creating an asynchronous MediaCodec adapter for track type video
+12-09 01:14:15.773 I/MediaCodec(21633): pkgName_TYTY:com.boom.harmix
+12-09 01:14:15.782 I/CCodec  (21633): setting up 'default' as default (vendor) store
+12-09 01:14:15.795 I/CCodec  (21633): Created component [c2.mtk.vp9.decoder]
+12-09 01:14:15.800 I/CCodecConfig(21633): query failed after returning 18 values (BAD_INDEX)
+12-09 01:14:15.801 W/ColorUtils(21633): expected specified color aspects (2:0:0:0)
+12-09 01:14:15.802 I/VideoTrack(21633): pkgName:com.boom.harmix ,name=c2.mtk.vp9.decoder
+12-09 01:14:15.802 I/VideoTrack(21633): mCodecType 1
+12-09 01:14:15.803 I/MediaCodec(21633): MediaCodec will operate in async mode
+12-09 01:14:15.803 I/MediaCodec(21633): [c2.mtk.vp9.decoder] setting surface generation to 22152203
+12-09 01:14:15.804 W/Codec2Client(21633): query -- param skipped: index = 1107298332.
+12-09 01:14:15.804 W/CCodec  (21633): This behavior is subject to change. It is recommended that app developers double check whether the requested max input size is in reasonable range.
+12-09 01:14:15.805 I/CCodecConfig(21633): query failed after returning 44 values (BAD_INDEX)
+12-09 01:14:15.806 W/Codec2Client(21633): query -- param skipped: index = 1342179345.
+12-09 01:14:15.806 W/Codec2Client(21633): query -- param skipped: index = 2415921170.
+12-09 01:14:15.806 W/Codec2Client(21633): query -- param skipped: index = 1610614798.
+12-09 01:14:15.807 I/CCodecBufferChannel(21633): [c2.mtk.vp9.decoder#337] Created output block pool with allocatorID 18 => poolID 5168 - OK
+12-09 01:14:17.387 W/ManagedChannelImpl(21633): [{0}] Failed to resolve name. status={1}
+12-09 01:14:17.389 W/Firestore(21633): (26.5.0) [WatchStream]: (694f976) Stream closed with status: Status{code=UNAVAILABLE, description=End of stream or IOException, cause=null}.
+12-09 01:14:17.390 W/Firestore(21633): (26.5.0) [WriteStream]: (ea91c30) Stream closed with status: Status{code=UNAVAILABLE, description=End of stream or IOException, cause=null}.
+12-09 01:14:17.396 W/Firestore(21633): (26.5.0) [WatchStream]: (694f976) Stream closed with status: Status{code=UNAVAILABLE, description=Unable to resolve host firestore.googleapis.com, cause=java.lang.RuntimeException: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-09 01:14:17.396 W/Firestore(21633): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:223)
+12-09 01:14:17.396 W/Firestore(21633): 	at io.grpc.internal.DnsNameResolver.doResolve(DnsNameResolver.java:282)
+12-09 01:14:17.396 W/Firestore(21633): 	at io.grpc.internal.DnsNameResolver$Resolve.run(DnsNameResolver.java:318)
+12-09 01:14:17.396 W/Firestore(21633): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-09 01:14:17.396 W/Firestore(21633): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-09 01:14:17.396 W/Firestore(21633): 	at java.lang.Thread.run(Thread.java:1571)
+12-09 01:14:17.396 W/Firestore(21633): Caused by: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-09 01:14:17.396 W/Firestore(21633): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:156)
+12-09 01:14:17.396 W/Firestore(21633): 	at java.net.Inet6AddressImpl.lookupAllHostAddr(Inet6AddressImpl.java:103)
+12-09 01:14:17.396 W/Firestore(21633): 	at java.net.InetAddress.getAllByName(InetAddress.java:1154)
+12-09 01:14:17.396 W/Firestore(21633): 	at io.grpc.internal.DnsNameResolver$JdkAddressResolver.resolveAddress(DnsNameResolver.java:632)
+12-09 01:14:17.396 W/Firestore(21633): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:219)
+12-09 01:14:17.396 W/Firestore(21633): 	... 5 more
+12-09 01:14:17.396 W/Firestore(21633): Caused by: android.system.GaiException: android_getaddrinfo failed: EAI_NODATA (No address associated with hostname)
+12-09 01:14:17.396 W/Firestore(21633): 	at libcore.io.Linux.android_getaddrinfo(Native Method)
+12-09 01:14:17.396 W/Firestore(21633): 	at libcore.io.ForwardingOs.android_getaddrinfo(ForwardingOs.java:125)
+12-09 01:14:17.396 W/Firestore(21633): 	at libcore.io.BlockGuardOs.android_getaddrinfo(BlockGuardOs.java:224)
+12-09 01:14:17.396 W/Firestore(21633): 	at libcore.io.ForwardingOs.android_getaddrinfo(ForwardingOs.java:125)
+12-09 01:14:17.396 W/Firestore(21633): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:135)
+12-09 01:14:17.396 W/Firestore(21633): 	... 9 more
+12-09 01:14:17.396 W/Firestore(21633): }.
+12-09 01:14:17.400 W/ManagedChannelImpl(21633): [{0}] Failed to resolve name. status={1}
+12-09 01:14:18.224 W/ManagedChannelImpl(21633): [{0}] Failed to resolve name. status={1}
+12-09 01:14:18.234 W/ManagedChannelImpl(21633): [{0}] Failed to resolve name. status={1}
+12-09 01:14:19.777 I/ScrollPolicy(21633): BOOST_KSWAPD; duration: 3000
+12-09 01:14:19.804 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.804 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.804 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.820 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.820 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.820 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.836 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.836 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.836 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.853 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.853 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.853 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.869 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.869 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.869 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.886 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.886 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.886 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.902 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.902 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.902 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.919 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.919 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.919 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.937 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.937 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.937 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.952 I/ScrollIdentify(21633): on fling
+12-09 01:14:19.953 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.953 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.953 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.955 I/ScrollPolicy(21633): BOOST_KSWAPD; duration: 3000
+12-09 01:14:19.969 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.970 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.970 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.987 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.987 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:19.987 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.008 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.008 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.008 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.024 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.024 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.024 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.040 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.041 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.041 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.051 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.052 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.052 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.062 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.062 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.062 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.074 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.074 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.074 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.085 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.085 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.085 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.096 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.096 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.096 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.107 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.107 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.107 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.120 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.120 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.120 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.130 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.130 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.130 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.143 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.144 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.144 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.153 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.153 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.153 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.163 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.164 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.164 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.176 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.176 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.176 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.186 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.186 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.186 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.198 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.198 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.198 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.208 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.209 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.209 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.219 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.220 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.220 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.232 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.232 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.232 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.242 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.242 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.242 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.254 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.254 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.254 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.263 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.263 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.263 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.275 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.275 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.275 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.285 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.285 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.285 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.297 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.297 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.297 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.309 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.309 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.309 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.320 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.320 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.320 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.333 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.333 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.333 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.342 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.342 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.342 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.353 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.353 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.353 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.363 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.363 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.363 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.373 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.373 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.373 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.384 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.384 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.384 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.396 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.396 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.396 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.406 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.406 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.406 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.507 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.507 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.507 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.573 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.573 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.573 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.581 I/HarmixHistorySync(21633): Synced YT Music history start for zoBTw-1vzyY (HTTP 204)
+12-09 01:14:20.662 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.662 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:20.662 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.855 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.856 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.856 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.890 I/ScrollPolicy(21633): BOOST_KSWAPD; duration: 0
+12-09 01:14:22.909 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.909 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.909 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.920 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.920 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.920 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.931 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.931 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.931 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.938 I/CCodecConfig(21633): query failed after returning 44 values (BAD_INDEX)
+12-09 01:14:22.943 W/Codec2Client(21633): query -- param skipped: index = 1342179345.
+12-09 01:14:22.943 W/Codec2Client(21633): query -- param skipped: index = 2415921170.
+12-09 01:14:22.943 W/Codec2Client(21633): query -- param skipped: index = 1610614798.
+12-09 01:14:22.944 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.944 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.944 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.953 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.953 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.953 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:22.965 I/libPerfCtl(21633): fbcNotifyBufferUX ret=-1
+12-09 01:14:23.500 I/HarmixInnerTube(21633): Resolved audio for 6k2Pq-dV_gI via ANDROID_VR
+12-09 01:14:23.595 I/HarmixInnerTube(21633): Resolved audio for GJZAcj4P99g via ANDROID_VR
+12-09 01:14:23.855 I/CCodecConfig(21633): query failed after returning 44 values (BAD_INDEX)
+12-09 01:14:23.857 W/Codec2Client(21633): query -- param skipped: index = 1342179345.
+12-09 01:14:23.857 W/Codec2Client(21633): query -- param skipped: index = 2415921170.
+12-09 01:14:23.857 W/Codec2Client(21633): query -- param skipped: index = 1610614798.
+12-09 01:14:26.594 I/HarmixHistorySync(21633): Synced YT Music history start for GJZAcj4P99g (HTTP 204)
+12-09 01:14:39.477 W/WindowOnBackDispatcher(21633): OnBackInvokedCallback is not enabled for the application.
+12-09 01:14:39.477 W/WindowOnBackDispatcher(21633): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.

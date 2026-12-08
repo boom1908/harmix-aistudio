@@ -63,7 +63,7 @@ class AudioCacheManager @Inject constructor(
     private val cacheKeyFactory = CacheKeyFactory { spec ->
         val raw = extractStableId(spec.uri)
         val qualityTag = sessionStore.audioQuality.value.id
-        "${raw}#${qualityTag}"
+        "${raw}#audio_v2#${qualityTag}"
     }
 
     init {

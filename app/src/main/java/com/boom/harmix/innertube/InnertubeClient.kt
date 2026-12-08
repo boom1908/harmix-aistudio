@@ -245,10 +245,12 @@ class InnertubeClient @Inject constructor(
                     )
                 }
 
-                // Try candidate direct URLs ranked by user's selected AudioQuality (audio-only first)
+                // Try candidate direct URLs ranked by user's selected AudioQuality.
+                // CRITICAL: adaptiveFormats contains video-only streams (no audio track);
+                // strictly accept only audio/* streams from adaptiveFormats!
                 val quality = sessionStore.audioQuality.value
-                val candidates = rankDirectAudioUrls(adaptiveFormats, quality) +
-                    rankDirectAudioUrls(muxedFormats, quality)
+                val candidates = rankDirectAudioUrls(adaptiveFormats, quality, requireAudioOnly = true) +
+                    rankDirectAudioUrls(muxedFormats, quality, requireAudioOnly = false)
                 if (candidates.isEmpty()) {
                     failureSummary.add("${profile.profileId}=CIPHER_ONLY")
                     continue
@@ -366,7 +368,8 @@ class InnertubeClient @Inject constructor(
 
     private fun rankDirectAudioUrls(
         formats: kotlinx.serialization.json.JsonArray?,
-        quality: AudioQuality = AudioQuality.HIGH
+        quality: AudioQuality = AudioQuality.HIGH,
+        requireAudioOnly: Boolean = true
     ): List<String> {
         if (formats == null) return emptyList()
         val scored = mutableListOf<Pair<Int, String>>()
@@ -376,16 +379,38 @@ class InnertubeClient @Inject constructor(
             val url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.startsWith("http") } ?: continue
             val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
             val isAudioOnly = mime.startsWith("audio/")
+            val itag = obj["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+
+            if (requireAudioOnly) {
+                // Never pick video-only adaptive streams (they have no audio track!)
+                if (!isAudioOnly) continue
+            } else {
+                // Muxed fallback must actually carry an audio track
+                val hasAudioTrack = isAudioOnly ||
+                    obj["audioChannels"] != null ||
+                    obj["audioSampleRate"] != null ||
+                    itag == 18 || itag == 22
+                if (!hasAudioTrack) continue
+            }
+
             val bitrate = obj["averageBitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 ?: obj["bitrate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                 ?: 0
-            val kbps = bitrate / 1_000
-            val itag = obj["itag"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            val kbps = (bitrate / 1_000).coerceIn(0, 1_000)
             val isOpus = mime.contains("audio/webm") && mime.contains("opus")
             val isM4a = mime.contains("audio/mp4") || itag == 140 || itag == 141 || itag == 139
 
-            var score = if (isAudioOnly) 10_000 else 0
+            var score = if (isAudioOnly) 100_000 else 0
             if (itag == 18) score += 500
+
+            // Prefer original/default audio track when multi-language audio tracks exist
+            val audioTrack = obj["audioTrack"] as? JsonObject
+            if (audioTrack != null) {
+                val isDefault = audioTrack["audioIsDefault"]?.jsonPrimitive?.contentOrNull == "true"
+                val isAutoDubbed = audioTrack["isAutoDubbed"]?.jsonPrimitive?.contentOrNull == "true"
+                if (isDefault) score += 5_000
+                if (isAutoDubbed) score -= 8_000
+            }
 
             when (quality) {
                 AudioQuality.HIGH -> {
