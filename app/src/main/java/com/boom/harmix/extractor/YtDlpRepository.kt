@@ -143,9 +143,11 @@ class YtDlpRepository @Inject constructor(
         if (!clientName.isNullOrBlank() && clientName != "yt_dlp") {
             innertubeClient.markAudioClientFailed(clientName)
         }
-        runCatching {
-            val module = Python.getInstance().getModule("harmix_engine")
-            module.callAttr("invalidate_cache", videoIdOrUrl)
+        if (clientName == "yt_dlp" && Python.isStarted()) {
+            runCatching {
+                val module = Python.getInstance().getModule("harmix_engine")
+                module.callAttr("invalidate_cache", videoIdOrUrl)
+            }
         }
     }
 

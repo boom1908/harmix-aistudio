@@ -137,14 +137,14 @@ class HarmixPlaybackService : MediaLibraryService() {
         // with zero InnerTube calls when "Cache Songs" is enabled in Settings.
         val mediaDataSourceFactory = audioCacheManager.wrapDataSourceFactory(resolvingFactory)
 
-        // Start playing as soon as a couple of seconds are buffered instead of
-        // waiting for the default 2.5s/5s thresholds on a cold network.
+        // Start playing quickly (~0.6s buffered) and buffer up to 3 minutes ahead (~3.5 MB RAM)
+        // over the initial warm HTTP/2 connection so tracks rarely stall or rebuffer mid-song.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 60_000,
-                /* bufferForPlaybackMs = */ 750,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+                /* minBufferMs = */ 30_000,
+                /* maxBufferMs = */ 180_000,
+                /* bufferForPlaybackMs = */ 600,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_200
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -255,18 +255,26 @@ class HarmixPlaybackService : MediaLibraryService() {
 
         if (source.isNotBlank() && (isHttpBlocked || failedClient != null)) {
             ytDlpRepository.reportPlaybackStreamFailed(source, if (isHttpBlocked) failedClient else null)
-            audioCacheManager.evictTrack(source)
         }
 
         val attempt = (retryAttemptsByMediaId[mediaId] ?: 0) + 1
         if (mediaId.isNotBlank() && currentIndex != androidx.media3.common.C.INDEX_UNSET) {
             retryAttemptsByMediaId[mediaId] = attempt
 
-            // Attempt 1: Invalidate & retry the SAME track with the next healthy progressive client
+            // Attempt 1: Evict any partial cached entry cleanly, then retry with the next healthy client
             if (attempt == 1 && currentItem?.localConfiguration?.mimeType != MimeTypes.APPLICATION_M3U8) {
                 AppLogger.i(TAG, "Retrying $mediaId with next audio client after ${error.errorCodeName}")
-                player.prepare()
-                player.play()
+                serviceScope.launch {
+                    if (source.isNotBlank()) {
+                        audioCacheManager.evictTrackNow(source)
+                    }
+                    if (player.currentMediaItemIndex == currentIndex &&
+                        player.currentMediaItem?.mediaId == mediaId
+                    ) {
+                        player.prepare()
+                        player.play()
+                    }
+                }
                 return
             }
 

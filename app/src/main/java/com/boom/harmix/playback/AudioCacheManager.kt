@@ -142,16 +142,20 @@ class AudioCacheManager @Inject constructor(
     }
 
     fun evictTrack(source: String) {
-        val videoId = extractVideoIdFromUrl(source) ?: source.trim()
-        if (videoId.isBlank()) return
         ioScope.launch {
-            runCatching {
-                val cache = simpleCache ?: return@launch
-                cache.keys.toList()
-                    .filter { it == videoId || it.startsWith("$videoId#") }
-                    .forEach { cache.removeResource(it) }
-                _cacheUsedBytes.value = cache.cacheSpace
-            }
+            evictTrackNow(source)
+        }
+    }
+
+    suspend fun evictTrackNow(source: String) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val videoId = extractVideoIdFromUrl(source) ?: source.trim()
+        if (videoId.isBlank()) return@withContext
+        runCatching {
+            val cache = simpleCache ?: return@withContext
+            cache.keys.toList()
+                .filter { it == videoId || it.startsWith("$videoId#") }
+                .forEach { cache.removeResource(it) }
+            _cacheUsedBytes.value = cache.cacheSpace
         }
     }
 

@@ -217,7 +217,7 @@ class InnertubeClient @Inject constructor(
                     failureSummary.add("${profile.profileId}=$status")
                     AppLogger.d(TAG, "Audio player ${profile.profileId} skipped ($status: $reason) for $videoId")
                     if (status == "LOGIN_REQUIRED" || status == "UNPLAYABLE" || status == "ERROR") {
-                        failedAudioClients[profile.profileId] = now + CLIENT_COOLDOWN_MS
+                        failedAudioClients[profile.profileId] = now + SINGLE_TRACK_COOLDOWN_MS
                     }
                     continue
                 }
@@ -1110,14 +1110,12 @@ class InnertubeClient @Inject constructor(
         private const val TAG = "HarmixInnerTube"
         const val MUSIC_ORIGIN = "https://music.youtube.com"
         private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
-        private const val CLIENT_COOLDOWN_MS = 15L * 60 * 1000
+        private const val CLIENT_COOLDOWN_MS = 5L * 60 * 1000
+        private const val SINGLE_TRACK_COOLDOWN_MS = 90L * 1000
         private const val DEFAULT_WEB_REMIX_VERSION = "1.20260707.12.00"
         private const val WEB_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
-        private const val TV_USER_AGENT =
-            "Mozilla/5.0(SMART-TV; Linux; Tizen 4.0.0.2) AppleWebkit/605.1.15 " +
-                "(KHTML, like Gecko) SamsungBrowser/9.2 TV Safari/605.1.15"
         private const val VISIONOS_USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 " +
                 "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"
@@ -1134,7 +1132,7 @@ class InnertubeClient @Inject constructor(
         private val JS_STS = Regex("""signatureTimestamp\s*:\s*(\d+)""")
 
         private val AUDIO_PLAYER_CLIENTS = listOf(
-            // 1. VisionOS Safari (fastest direct stream + HLS without PO token / bot-check)
+            // 1. VisionOS Safari (fast direct stream + HLS without PO token)
             AudioPlayerProfile(
                 profileId = "VISIONOS",
                 clientName = "VISIONOS",
@@ -1158,7 +1156,7 @@ class InnertubeClient @Inject constructor(
                 osVersion = "12L",
                 androidSdkVersion = 32
             ),
-            // 3. iOS 21.29.1 (BitChord 2026 version, exact iOS User-Agent preserved by OkHttpDataSource)
+            // 3. iOS 21.29.1 (direct audio + HLS fallback)
             AudioPlayerProfile(
                 profileId = "IOS",
                 clientName = "IOS",
@@ -1169,51 +1167,6 @@ class InnertubeClient @Inject constructor(
                 deviceModel = "iPhone16,2",
                 osName = "iPhone",
                 osVersion = "18.5.22F76"
-            ),
-            // 4. Authenticated TVHTML5 (BitChord 2026 Samsung SmartTV UA + real user cookie)
-            AudioPlayerProfile(
-                profileId = "TVHTML5_AUTH",
-                clientName = "TVHTML5",
-                clientVersion = "7.20260707.07.00",
-                clientIdHeader = "7",
-                userAgent = TV_USER_AGENT,
-                supportsCookieAuth = true,
-                requiresAuth = true
-            ),
-            // 5. Legacy ANDROID_VR 1.43 (Quest 3 Cronet UA)
-            AudioPlayerProfile(
-                profileId = "ANDROID_VR_143",
-                clientName = "ANDROID_VR",
-                clientVersion = "1.43.32",
-                clientIdHeader = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
-                deviceMake = "Oculus",
-                deviceModel = "Quest 3",
-                osName = "Android",
-                osVersion = "12",
-                androidSdkVersion = 32
-            ),
-            // 6. Authenticated Web Embedded Player
-            AudioPlayerProfile(
-                profileId = "WEB_EMBEDDED_AUTH",
-                clientName = "WEB_EMBEDDED_PLAYER",
-                clientVersion = "1.20260707.01.00",
-                clientIdHeader = "56",
-                userAgent = WEB_USER_AGENT,
-                isEmbedded = true,
-                supportsCookieAuth = true,
-                requiresAuth = true
-            ),
-            // 7. Android Testsuite fallback
-            AudioPlayerProfile(
-                profileId = "ANDROID_TESTSUITE",
-                clientName = "ANDROID_TESTSUITE",
-                clientVersion = "1.9",
-                clientIdHeader = "30",
-                userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip",
-                osName = "Android",
-                osVersion = "11",
-                androidSdkVersion = 30
             )
         )
     }

@@ -130,17 +130,9 @@ class ChunkedDataSource(
     }
 
     private companion object {
-        const val DEFAULT_CHUNK_BYTES = 1024L * 1024L // 1 MB
-        const val NARROW_CHUNK_BYTES = 512L * 1024L   // 512 KB for VR clients
+        const val DEFAULT_CHUNK_BYTES = 1024L * 1024L // 1 MB bounded chunks (fast & unthrottled)
         const val MAX_EMPTY_RANGES = 3
 
-        fun rangeBytesFor(uri: Uri): Long {
-            val client = uri.getQueryParameter("c")?.uppercase(Locale.ROOT)
-            return if (client == "ANDROID_VR" || client?.startsWith("TVHTML5_SIMPLY") == true) {
-                NARROW_CHUNK_BYTES
-            } else {
-                DEFAULT_CHUNK_BYTES
-            }
-        }
+        fun rangeBytesFor(@Suppress("UNUSED_PARAMETER") uri: Uri): Long = DEFAULT_CHUNK_BYTES
     }
 }
