@@ -6,8 +6,11 @@ import com.boom.harmix.core.OfflineException
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.InnertubeRepository
 import com.boom.harmix.innertube.RemotePlaylistPage
+import com.boom.harmix.innertube.canonicalYouTubeUrl
 import com.boom.harmix.innertube.extractVideoIdFromUrl
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +42,7 @@ class RemotePlaylistViewModel @Inject constructor(
     val isYtMusicSignedIn: Boolean get() = innertubeRepository.isSignedIn
 
     private var loadedBrowseId: String? = null
+    private var activeLoadJob: Job? = null
 
     fun load(
         browseId: String,
@@ -51,8 +55,9 @@ class RemotePlaylistViewModel @Inject constructor(
             return
         }
         loadedBrowseId = browseId
+        activeLoadJob?.cancel()
 
-        viewModelScope.launch {
+        activeLoadJob = viewModelScope.launch {
             val cached = innertubeRepository.getCachedPlaylistPage(browseId)
             if (cached != null && (cached.tracks.isNotEmpty() || cached.isEditable)) {
                 _uiState.value = RemotePlaylistUiState.Content(
@@ -67,21 +72,35 @@ class RemotePlaylistViewModel @Inject constructor(
             }
 
             try {
+                // Page 1 loads first so song cards #1..#100 render immediately in top-to-bottom order
                 val fresh = innertubeRepository.fetchRemotePlaylistPage(
                     browseId = browseId,
                     fallbackTitle = fallbackTitle,
                     fallbackThumb = fallbackThumb
                 )
-                if (fresh.tracks.isNotEmpty() || fresh.isEditable || cached == null) {
-                    _uiState.value = RemotePlaylistUiState.Content(page = fresh, isRefreshing = false)
+                val initialPage = if (fresh.tracks.isNotEmpty() || fresh.isEditable || cached == null) {
+                    fresh
                 } else {
-                    _uiState.value = RemotePlaylistUiState.Content(page = cached, isRefreshing = false)
+                    cached
                 }
+                val hasMore = !initialPage.continuation.isNullOrBlank()
+                _uiState.value = RemotePlaylistUiState.Content(
+                    page = initialPage,
+                    isRefreshing = false,
+                    isLoadingMore = hasMore
+                )
+                // Automatically stream all remaining continuation pages sequentially (first-to-last order)
+                if (hasMore) {
+                    streamRemainingPages(initialPage)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: OfflineException) {
                 if (cached != null) {
                     _uiState.value = RemotePlaylistUiState.Content(
                         page = cached,
                         isRefreshing = false,
+                        isLoadingMore = false,
                         errorBanner = "Offline — showing cached tracks"
                     )
                 } else {
@@ -95,6 +114,7 @@ class RemotePlaylistViewModel @Inject constructor(
                     _uiState.value = RemotePlaylistUiState.Content(
                         page = cached,
                         isRefreshing = false,
+                        isLoadingMore = false,
                         errorBanner = "Showing cached playlist"
                     )
                 } else {
@@ -106,25 +126,72 @@ class RemotePlaylistViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Manual retry entry point in case a transient network error interrupted automatic loading.
+     */
     fun loadMore() {
         val current = _uiState.value as? RemotePlaylistUiState.Content ?: return
         if (current.isLoadingMore || current.page.continuation.isNullOrBlank()) return
 
-        viewModelScope.launch {
+        activeLoadJob?.cancel()
+        activeLoadJob = viewModelScope.launch {
             _uiState.value = current.copy(isLoadingMore = true, errorBanner = null)
+            streamRemainingPages(current.page)
+        }
+    }
+
+    private suspend fun streamRemainingPages(startPage: RemotePlaylistPage) {
+        var currentPage = startPage
+        val seenTokens = HashSet<String>()
+        var pagesFetched = 1
+
+        while (true) {
+            val token = currentPage.continuation?.takeIf { it.isNotBlank() } ?: break
+            if (pagesFetched >= MAX_AUTO_PAGES || !seenTokens.add(token)) break
+
             try {
-                val updated = innertubeRepository.loadMoreRemotePlaylist(current.page)
+                val updated = innertubeRepository.loadMoreRemotePlaylist(currentPage)
+                val madeProgress = updated.tracks.size > currentPage.tracks.size
+                val nextToken = updated.continuation?.takeIf { it.isNotBlank() && it != token }
+                val finalPage = if (!madeProgress && nextToken == null) {
+                    updated.copy(continuation = null)
+                } else {
+                    updated.copy(continuation = nextToken)
+                }
+                currentPage = finalPage
+                pagesFetched++
+
+                val moreRemaining = !currentPage.continuation.isNullOrBlank() && pagesFetched < MAX_AUTO_PAGES
+                val latest = _uiState.value as? RemotePlaylistUiState.Content
+                // Preserve any local title rename or track removal that happened while streaming
+                val mergedPage = if (latest != null && latest.page.browseId == currentPage.browseId) {
+                    currentPage.copy(title = latest.page.title.ifBlank { currentPage.title })
+                } else {
+                    currentPage
+                }
                 _uiState.value = RemotePlaylistUiState.Content(
-                    page = updated,
+                    page = mergedPage,
                     isRefreshing = false,
-                    isLoadingMore = false
+                    isLoadingMore = moreRemaining,
+                    errorBanner = null
                 )
+                if (!madeProgress && nextToken == null) break
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _uiState.value = current.copy(
+                _uiState.value = RemotePlaylistUiState.Content(
+                    page = currentPage,
+                    isRefreshing = false,
                     isLoadingMore = false,
-                    errorBanner = e.message ?: "Couldn't load more tracks."
+                    errorBanner = "Couldn't load remaining tracks"
                 )
+                return
             }
+        }
+
+        val latest = _uiState.value as? RemotePlaylistUiState.Content ?: return
+        if (latest.isLoadingMore) {
+            _uiState.value = latest.copy(isLoadingMore = false)
         }
     }
 
@@ -135,7 +202,8 @@ class RemotePlaylistViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 innertubeRepository.renameYtPlaylist(current.page.browseId, trimmed)
-                _uiState.value = current.copy(page = current.page.copy(title = trimmed))
+                val latest = _uiState.value as? RemotePlaylistUiState.Content ?: current
+                _uiState.value = latest.copy(page = latest.page.copy(title = trimmed))
                 onResult(true, "Renamed to '$trimmed'")
             } catch (e: Exception) {
                 onResult(false, e.message ?: "Couldn't rename playlist.")
@@ -159,6 +227,7 @@ class RemotePlaylistViewModel @Inject constructor(
         val current = _uiState.value as? RemotePlaylistUiState.Content ?: return
         val videoId = extractVideoIdFromUrl(song.url)
         val setId = videoId?.let { current.page.setVideoIds[it] }
+        val targetCanonical = canonicalYouTubeUrl(song.url)
         viewModelScope.launch {
             try {
                 innertubeRepository.removeTrackFromYtPlaylist(
@@ -166,8 +235,9 @@ class RemotePlaylistViewModel @Inject constructor(
                     item = song,
                     knownSetVideoId = setId
                 )
-                val updatedTracks = current.page.tracks.filterNot { it.url == song.url }
-                _uiState.value = current.copy(page = current.page.copy(tracks = updatedTracks))
+                val latest = _uiState.value as? RemotePlaylistUiState.Content ?: current
+                val updatedTracks = latest.page.tracks.filterNot { canonicalYouTubeUrl(it.url) == targetCanonical }
+                _uiState.value = latest.copy(page = latest.page.copy(tracks = updatedTracks))
                 onResult(true, "Removed from playlist")
             } catch (e: Exception) {
                 onResult(false, e.message ?: "Couldn't remove track.")
@@ -193,5 +263,9 @@ class RemotePlaylistViewModel @Inject constructor(
                 _isSavingCopy.value = false
             }
         }
+    }
+
+    companion object {
+        private const val MAX_AUTO_PAGES = 40
     }
 }

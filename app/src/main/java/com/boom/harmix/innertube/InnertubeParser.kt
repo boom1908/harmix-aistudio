@@ -334,13 +334,68 @@ object InnertubeParser {
     /**
      * Parses a playlist, Liked Music (`VLLM`), History (`FEmusic_history`), or artist Top Songs page,
      * including each track's `setVideoId` so tracks can be removed from owned YT Music playlists.
+     *
+     * Scopes extraction to the playlist shelf or continuation payload when present so unrelated
+     * "Suggested / Related" shelves and outer `sectionListRenderer` continuations are never mixed in.
      */
     fun parsePlaylistTracks(root: JsonObject, fallbackArtist: String = ""): PagedTracks {
         val tracks = mutableListOf<StreamItem>()
         val setVideoIds = LinkedHashMap<String, String>()
         val seen = HashSet<String>()
 
-        val renderers = findAllObjects(root, "musicResponsiveListItemRenderer")
+        // 1. Continuation response (modern `onResponseReceivedActions` -> `appendContinuationItemsAction`)
+        val appendActions = (root["onResponseReceivedActions"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonObject)?.get("appendContinuationItemsAction") as? JsonObject }
+            .orEmpty()
+        // 2. Continuation response (classic `continuationContents`)
+        val contContents = root["continuationContents"] as? JsonObject
+        val playlistContinuation = contContents?.get("musicPlaylistShelfContinuation") as? JsonObject
+            ?: contContents?.get("musicShelfContinuation") as? JsonObject
+            ?: contContents?.get("sectionListContinuation") as? JsonObject
+        // 3. Initial browse response (`musicPlaylistShelfRenderer` holds real playlist items, separate
+        //    from outer `sectionListRenderer` "Related / Suggested songs" continuations!)
+        val playlistShelf = if (appendActions.isEmpty() && playlistContinuation == null) {
+            findFirstObject(root, "musicPlaylistShelfRenderer")
+        } else {
+            null
+        }
+
+        val renderers: List<JsonObject>
+        val continuation: String?
+
+        when {
+            appendActions.isNotEmpty() -> {
+                val collected = mutableListOf<JsonObject>()
+                var nextToken: String? = null
+                for (action in appendActions) {
+                    val items = action["continuationItems"] as? JsonArray ?: continue
+                    findAllObjects(items, "musicResponsiveListItemRenderer", collected)
+                    extractContinuationItemToken(items)?.let { nextToken = it }
+                }
+                renderers = collected
+                continuation = nextToken
+            }
+
+            playlistContinuation != null -> {
+                renderers = findAllObjects(playlistContinuation, "musicResponsiveListItemRenderer")
+                continuation = extractShelfContinuationToken(playlistContinuation)
+            }
+
+            playlistShelf != null -> {
+                renderers = findAllObjects(playlistShelf, "musicResponsiveListItemRenderer")
+                // Strictly read continuation from inside `musicPlaylistShelfRenderer` ONLY —
+                // never fall back to outer `sectionListRenderer.continuations` (which loads
+                // 3-4 "Suggested songs" instead of the playlist's remaining tracks!).
+                continuation = extractShelfContinuationToken(playlistShelf)
+            }
+
+            else -> {
+                // Non-playlist pages like FEmusic_history or albums without musicPlaylistShelfRenderer
+                renderers = findAllObjects(root, "musicResponsiveListItemRenderer")
+                continuation = extractContinuationToken(root)
+            }
+        }
+
         for (renderer in renderers) {
             val item = parseResponsiveTrack(renderer, fallbackArtist = fallbackArtist) ?: continue
             val videoId = extractVideoIdFromUrl(item.url)
@@ -352,8 +407,37 @@ object InnertubeParser {
             }
         }
 
-        val continuation = extractContinuationToken(root)
         return PagedTracks(tracks = tracks, continuation = continuation, setVideoIds = setVideoIds)
+    }
+
+    /**
+     * Inspects a YouTube Music write/mutation response (`like/like`, `like/removelike`, etc.)
+     * to detect silent session expiry (`loggedOut == true`) and capture any toast message.
+     */
+    data class MutationResponseInfo(
+        val loggedOut: Boolean,
+        val actionCount: Int,
+        val toastText: String?
+    )
+
+    fun parseMutationResponse(root: JsonObject): MutationResponseInfo {
+        val loggedOut = (root["responseContext"] as? JsonObject)
+            ?.get("mainAppWebResponseContext")?.let { it as? JsonObject }
+            ?.get("loggedOut")?.jsonPrimitive?.contentOrNull?.equals("true", ignoreCase = true)
+            ?: false
+        val actions = root["actions"] as? JsonArray
+        val toast = findFirstObject(root, "notificationTextRenderer")
+            ?.let { renderer ->
+                extractRunsText(renderer["successResponseText"])
+                    ?: extractRunsText(renderer["text"])
+            }
+            ?: findFirstObject(root, "notificationActionRenderer")
+                ?.let { extractRunsText(it["responseText"]) }
+        return MutationResponseInfo(
+            loggedOut = loggedOut,
+            actionCount = actions?.size ?: 0,
+            toastText = toast
+        )
     }
 
     /**
@@ -699,11 +783,44 @@ object InnertubeParser {
         }
     }
 
-    private fun extractContinuationToken(root: JsonObject): String? {
+    private fun extractShelfContinuationToken(shelf: JsonObject): String? {
+        // 1. Modern YouTube Music puts the real next-page token in a trailing `continuationItemRenderer`
+        extractContinuationItemToken(shelf)?.let { return it }
+        // 2. Classic shelf-level `continuations` array directly on this shelf
+        val directContinuations = shelf["continuations"] as? JsonArray
+        if (directContinuations != null) {
+            extractNextDataToken(directContinuations)?.let { return it }
+        }
+        return null
+    }
+
+    private fun extractContinuationItemToken(root: JsonElement): String? {
+        val items = findAllObjects(root, "continuationItemRenderer")
+        for (item in items.asReversed()) {
+            val ep = item["continuationEndpoint"] as? JsonObject
+            val token = ep?.get("continuationCommand")?.let { it as? JsonObject }
+                ?.get("token")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: ep?.get("continuation")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: findFirstObject(item, "continuationCommand")
+                    ?.get("token")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            if (token != null) return token
+        }
+        return null
+    }
+
+    private fun extractNextDataToken(root: JsonElement): String? {
         val nextData = findFirstObject(root, "nextContinuationData")
-            ?: findFirstObject(root, "continuationEndpoint")
-        return nextData?.get("continuation")?.jsonPrimitive?.contentOrNull
-            ?: nextData?.get("continuationCommand")?.jsonObject?.get("token")?.jsonPrimitive?.contentOrNull
+            ?: findFirstObject(root, "nextRadioContinuationData")
+        return nextData?.get("continuation")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractContinuationToken(root: JsonObject): String? {
+        extractContinuationItemToken(root)?.let { return it }
+        extractNextDataToken(root)?.let { return it }
+        val endpoint = findFirstObject(root, "continuationEndpoint")
+        return endpoint?.get("continuationCommand")?.let { it as? JsonObject }
+            ?.get("token")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: endpoint?.get("continuation")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
     }
 
     private fun extractRunsText(element: JsonElement?): String? {

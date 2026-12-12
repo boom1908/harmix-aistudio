@@ -572,7 +572,6 @@ class InnertubeClient @Inject constructor(
         useAuth: Boolean = true
     ): JsonObject = postMusic(
         endpoint = "browse",
-        queryParams = "ctoken=$continuation&continuation=$continuation&type=next",
         useAuth = useAuth
     ) {
         put("continuation", continuation)

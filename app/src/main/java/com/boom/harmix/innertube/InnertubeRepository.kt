@@ -36,7 +36,10 @@ class InnertubeRepository @Inject constructor(
     val audioQualityFlow = sessionStore.audioQuality
 
     val likedUrlsFlow: Flow<Set<String>> = cachedLibraryFlow.map { snap ->
-        snap?.likedUrls.orEmpty() + snap?.likedPreview.orEmpty().map { it.url }
+        val urls = HashSet<String>()
+        snap?.likedUrls?.forEach { urls.add(canonicalYouTubeUrl(it)) }
+        snap?.likedPreview?.forEach { urls.add(canonicalYouTubeUrl(it.url)) }
+        urls
     }
 
     val likedSongsFlow: Flow<List<StreamItem>> = cachedLibraryFlow.map { snap ->
@@ -98,20 +101,32 @@ class InnertubeRepository @Inject constructor(
     suspend fun toggleLikeTrack(item: StreamItem): Boolean {
         val videoId = extractVideoIdFromUrl(item.url)
             ?: throw IllegalArgumentException("Track has no YouTube videoId")
-        val currentlyLiked = (cachedLibraryFlow.value?.likedUrls.orEmpty() +
-            cachedLibraryFlow.value?.likedPreview.orEmpty().map { it.url }).contains(item.url)
+        val normalizedItem = item.copy(url = canonicalYouTubeUrl(item.url))
+        val snap = cachedLibraryFlow.value
+        val currentUrls = HashSet<String>().apply {
+            snap?.likedUrls?.forEach { add(canonicalYouTubeUrl(it)) }
+            snap?.likedPreview?.forEach { add(canonicalYouTubeUrl(it.url)) }
+        }
+        val currentlyLiked = isUrlLiked(normalizedItem.url, currentUrls)
         val targetLiked = !currentlyLiked
 
-        cacheStore.updateLikedOptimistic(item, targetLiked)
+        cacheStore.updateLikedOptimistic(normalizedItem, targetLiked)
         if (!isSignedIn) return targetLiked
 
         return try {
-            if (targetLiked) client.likeVideo(videoId) else client.removeLikeVideo(videoId)
-            AppLogger.i(TAG, "2-way like=$targetLiked synced to YT Music for $videoId")
+            val response = if (targetLiked) client.likeVideo(videoId) else client.removeLikeVideo(videoId)
+            val info = InnertubeParser.parseMutationResponse(response)
+            if (info.loggedOut) {
+                throw IllegalStateException("YouTube Music session expired — please reconnect in Account.")
+            }
+            AppLogger.i(
+                TAG,
+                "2-way like=$targetLiked synced to YT Music for $videoId (actions=${info.actionCount}, toast=${info.toastText ?: "ok"})"
+            )
             targetLiked
         } catch (e: Exception) {
             AppLogger.e(TAG, "2-way like=$targetLiked failed for $videoId; rolling back cache", e)
-            cacheStore.updateLikedOptimistic(item, currentlyLiked)
+            cacheStore.updateLikedOptimistic(normalizedItem, currentlyLiked)
             throw e
         }
     }
@@ -531,13 +546,47 @@ class InnertubeRepository @Inject constructor(
                 val root = client.browse("VLLM", useAuth = true)
                 val (headerTitle, headerThumb, _) = InnertubeParser.parsePlaylistHeader(root)
                 val firstPage = InnertubeParser.parsePlaylistTracks(root)
+
+                val allTracks = ArrayList<StreamItem>(firstPage.tracks.size)
+                val seenUrls = HashSet<String>()
+                for (track in firstPage.tracks) {
+                    val normalized = track.copy(url = canonicalYouTubeUrl(track.url))
+                    if (seenUrls.add(normalized.url)) allTracks.add(normalized)
+                }
+                val allSetVideoIds = LinkedHashMap<String, String>(firstPage.setVideoIds)
+
+                // Paginate all of Liked Music (VLLM) so every liked song keeps its filled heart!
+                var continuation = firstPage.continuation
+                val seenTokens = HashSet<String>()
+                var pageCount = 1
+                while (!continuation.isNullOrBlank() && pageCount < 25 && seenTokens.add(continuation)) {
+                    val nextPage = runCatching {
+                        InnertubeParser.parsePlaylistTracks(
+                            client.browseContinuation(continuation, useAuth = true)
+                        )
+                    }.getOrNull() ?: break
+                    var added = 0
+                    for (track in nextPage.tracks) {
+                        val normalized = track.copy(url = canonicalYouTubeUrl(track.url))
+                        if (seenUrls.add(normalized.url)) {
+                            allTracks.add(normalized)
+                            added++
+                        }
+                    }
+                    allSetVideoIds.putAll(nextPage.setVideoIds)
+                    val nextToken = nextPage.continuation
+                    if (added == 0 && nextToken == continuation) break
+                    continuation = nextToken
+                    pageCount++
+                }
+
                 RemotePlaylistPage(
                     browseId = "VLLM",
                     title = headerTitle ?: "Liked Music",
-                    thumbnailUrl = headerThumb ?: firstPage.tracks.firstOrNull()?.thumbnailUrl,
-                    tracks = firstPage.tracks,
-                    continuation = firstPage.continuation,
-                    setVideoIds = firstPage.setVideoIds,
+                    thumbnailUrl = headerThumb ?: allTracks.firstOrNull()?.thumbnailUrl,
+                    tracks = allTracks,
+                    continuation = continuation,
+                    setVideoIds = allSetVideoIds,
                     isEditable = false,
                     fromCache = false,
                     cachedAtMs = System.currentTimeMillis()
@@ -553,18 +602,23 @@ class InnertubeRepository @Inject constructor(
         val likedPage = likedDef.await()
         val subscribedArtists = artistsDef.await()
 
-        if (likedPage != null && likedPage.tracks.isNotEmpty()) {
+        val savedLikedPage = if (likedPage != null && likedPage.tracks.isNotEmpty()) {
             cacheStore.savePlaylist(likedPage)
+        } else {
+            likedPage
         }
 
-        val likedPreview = likedPage?.tracks.orEmpty()
         cacheStore.saveLibrarySnapshot(
             playlists = playlists,
-            likedPreview = likedPreview.take(100),
-            likedTotalHint = likedPreview.size,
+            likedTracks = savedLikedPage?.tracks,
+            isCompleteLikedList = savedLikedPage != null && savedLikedPage.continuation.isNullOrBlank(),
+            likedTotalHint = savedLikedPage?.tracks?.size ?: 0,
             subscribedArtists = subscribedArtists
         )
-        AppLogger.i(TAG, "Refreshed YT Music cache: ${playlists.size} playlists, ${likedPreview.size} liked, ${subscribedArtists.size} artists")
+        AppLogger.i(
+            TAG,
+            "Refreshed YT Music cache: ${playlists.size} playlists, ${savedLikedPage?.tracks?.size ?: -1} liked (complete=${savedLikedPage?.continuation.isNullOrBlank()}), ${subscribedArtists.size} artists"
+        )
         cacheStore.librarySnapshot.value ?: CachedLibrarySnapshot()
     }
 
@@ -585,7 +639,7 @@ class InnertubeRepository @Inject constructor(
         val root = client.browse(normalizedId, useAuth = useAuth)
         val (headerTitle, headerThumb, headerEditable) = InnertubeParser.parsePlaylistHeader(root)
         val parsed = InnertubeParser.parsePlaylistTracks(root)
-        val tracks = if (parsed.tracks.isNotEmpty()) {
+        val rawTracks = if (parsed.tracks.isNotEmpty()) {
             parsed.tracks
         } else {
             runCatching {
@@ -594,6 +648,7 @@ class InnertubeRepository @Inject constructor(
                 )
             }.getOrDefault(emptyList())
         }
+        val tracks = rawTracks.map { it.copy(url = canonicalYouTubeUrl(it.url)) }
 
         val isEditable = headerEditable && !normalizedId.equals("VLLM", ignoreCase = true)
 
@@ -608,10 +663,15 @@ class InnertubeRepository @Inject constructor(
             fromCache = false,
             cachedAtMs = System.currentTimeMillis()
         )
-        if (page.tracks.isNotEmpty() || isEditable) {
+        AppLogger.d(
+            TAG,
+            "Loaded playlist $normalizedId page 1: ${tracks.size} tracks, hasMore=${!parsed.continuation.isNullOrBlank()}"
+        )
+        return if (page.tracks.isNotEmpty() || isEditable) {
             cacheStore.savePlaylist(page)
+        } else {
+            page
         }
-        return page
     }
 
     suspend fun loadMoreRemotePlaylist(current: RemotePlaylistPage): RemotePlaylistPage {
@@ -619,23 +679,32 @@ class InnertubeRepository @Inject constructor(
         val nextPage = InnertubeParser.parsePlaylistTracks(
             client.browseContinuation(token, useAuth = isSignedIn)
         )
-        val seen = current.tracks.mapTo(HashSet()) { it.url }
+        val seen = current.tracks.mapTo(HashSet()) { canonicalYouTubeUrl(it.url) }
+        var addedCount = 0
         val appended = ArrayList<StreamItem>(current.tracks.size + nextPage.tracks.size).apply {
             addAll(current.tracks)
             for (track in nextPage.tracks) {
-                if (seen.add(track.url)) add(track)
+                val normalized = track.copy(url = canonicalYouTubeUrl(track.url))
+                if (seen.add(normalized.url)) {
+                    add(normalized)
+                    addedCount++
+                }
             }
         }
+        val nextToken = nextPage.continuation?.takeIf { it.isNotBlank() && it != token }
         val mergedSetIds = current.setVideoIds + nextPage.setVideoIds
         val updated = current.copy(
             tracks = appended,
-            continuation = nextPage.continuation,
+            continuation = if (addedCount == 0 && nextToken == null) null else nextToken,
             setVideoIds = mergedSetIds,
             fromCache = false,
             cachedAtMs = System.currentTimeMillis()
         )
-        cacheStore.savePlaylist(updated)
-        return updated
+        AppLogger.d(
+            TAG,
+            "Loaded playlist ${current.browseId} continuation: +$addedCount tracks (total=${appended.size}, hasMore=${!updated.continuation.isNullOrBlank()})"
+        )
+        return cacheStore.savePlaylist(updated)
     }
 
     suspend fun searchSongs(query: String, limit: Int = 25): List<StreamItem> {

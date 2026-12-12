@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.boom.harmix.extractor.StreamItem
+import com.boom.harmix.innertube.isUrlLiked
 import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.EmptyState
 import com.boom.harmix.ui.components.GhostPillButton
@@ -275,8 +276,11 @@ fun RemotePlaylistScreen(
                             val metaLine = buildString {
                                 append("${songs.size} songs")
                                 if (isEditable) append(" · 2-way synced")
-                                if (state.isRefreshing) append(" · Updating...")
-                                else if (!state.errorBanner.isNullOrBlank()) append(" · ${state.errorBanner}")
+                                when {
+                                    state.isRefreshing -> append(" · Updating...")
+                                    state.isLoadingMore -> append(" · Loading all...")
+                                    !state.errorBanner.isNullOrBlank() -> append(" · ${state.errorBanner}")
+                                }
                             }
                             Text(
                                 text = metaLine,
@@ -324,14 +328,14 @@ fun RemotePlaylistScreen(
                                 subtitle = song.uploader,
                                 artworkUrl = song.thumbnailUrl,
                                 index = index,
-                                isLiked = song.url in likedUrls,
+                                isLiked = isUrlLiked(song.url, likedUrls),
                                 onLikeClick = if (isGuest) null else ({ onToggleLike(song) }),
                                 onClick = { onPlayQueue(songs, index) },
                                 onMoreClick = { optionsTarget = song }
                             )
                         }
 
-                        if (!state.page.continuation.isNullOrBlank()) {
+                        if (state.isLoadingMore || !state.page.continuation.isNullOrBlank()) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -340,14 +344,24 @@ fun RemotePlaylistScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (state.isLoadingMore) {
-                                        CircularProgressIndicator(
-                                            color = Ivory,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(26.dp)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = Ivory,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Loading remaining songs...",
+                                                color = SoftGrey,
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
                                     } else {
                                         GhostPillButton(
-                                            text = "Load more tracks",
+                                            text = "Retry loading remaining tracks",
                                             modifier = Modifier.testTag("remote_playlist_load_more")
                                         ) {
                                             viewModel.loadMore()

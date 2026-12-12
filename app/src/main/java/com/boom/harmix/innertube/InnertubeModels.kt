@@ -196,6 +196,17 @@ fun extractVideoIdFromUrl(url: String): String? {
     return null
 }
 
+fun canonicalYouTubeUrl(url: String): String {
+    val videoId = extractVideoIdFromUrl(url)
+    return if (videoId != null) "https://www.youtube.com/watch?v=$videoId" else url.trim()
+}
+
+fun isUrlLiked(url: String, likedUrls: Set<String>): Boolean {
+    if (url in likedUrls) return true
+    val canonical = canonicalYouTubeUrl(url)
+    return canonical != url && canonical in likedUrls
+}
+
 /**
  * Upgrades Google/YouTube thumbnail URLs (`lh3.googleusercontent.com` / `yt3.googleusercontent.com`)
  * to crisp square resolution suitable for hero artwork and circular avatars.

@@ -10,6 +10,7 @@ import com.boom.harmix.data.local.entity.PlaylistSongCrossRef
 import com.boom.harmix.data.local.entity.SavedSongEntity
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.InnertubeRepository
+import com.boom.harmix.innertube.isUrlLiked
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
@@ -72,8 +73,8 @@ class LibraryRepository @Inject constructor(
     suspend fun saveSong(item: StreamItem) {
         if (authenticatedUid() != null) {
             if (innertubeRepository.isSignedIn) {
-                val alreadyLiked = innertubeRepository.cachedLibraryFlow.value?.likedUrls?.contains(item.url) == true
-                if (!alreadyLiked) innertubeRepository.toggleLikeTrack(item)
+                val likedSet = innertubeRepository.cachedLibraryFlow.value?.likedUrls.orEmpty()
+                if (!isUrlLiked(item.url, likedSet)) innertubeRepository.toggleLikeTrack(item)
             }
             return
         }
@@ -83,8 +84,8 @@ class LibraryRepository @Inject constructor(
     suspend fun removeSong(item: StreamItem) {
         if (authenticatedUid() != null) {
             if (innertubeRepository.isSignedIn) {
-                val liked = innertubeRepository.cachedLibraryFlow.value?.likedUrls?.contains(item.url) == true
-                if (liked) innertubeRepository.toggleLikeTrack(item)
+                val likedSet = innertubeRepository.cachedLibraryFlow.value?.likedUrls.orEmpty()
+                if (isUrlLiked(item.url, likedSet)) innertubeRepository.toggleLikeTrack(item)
             }
             return
         }
@@ -112,7 +113,7 @@ class LibraryRepository @Inject constructor(
 
     suspend fun isSongSaved(url: String): Boolean {
         if (authenticatedUid() != null) {
-            return innertubeRepository.cachedLibraryFlow.value?.likedUrls?.contains(url) == true
+            return isUrlLiked(url, innertubeRepository.cachedLibraryFlow.value?.likedUrls.orEmpty())
         }
         return savedSongDao.isSongSaved(url)
     }

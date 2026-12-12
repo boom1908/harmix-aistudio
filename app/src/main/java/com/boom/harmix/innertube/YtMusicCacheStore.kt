@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -100,13 +102,21 @@ data class CachedPlaylistCardDto(
 }
 
 @Serializable
+data class PendingLikeMutation(
+    val item: CachedTrackDto,
+    val liked: Boolean,
+    val timestampMs: Long
+)
+
+@Serializable
 data class CachedLibrarySnapshot(
     val playlists: List<CachedPlaylistCardDto> = emptyList(),
     val likedPreview: List<CachedTrackDto> = emptyList(),
     val likedUrls: Set<String> = emptySet(),
     val subscribedArtists: List<CachedArtistDto> = emptyList(),
     val likedTotalHint: Int = 0,
-    val cachedAtMs: Long = 0L
+    val cachedAtMs: Long = 0L,
+    val pendingLikeMutations: Map<String, PendingLikeMutation> = emptyMap()
 )
 
 @Serializable
@@ -209,6 +219,8 @@ class YtMusicCacheStore @Inject constructor(
         encodeDefaults = true
     }
 
+    private val libraryMutex = Mutex()
+    private val playlistMutex = Mutex()
     private val playlistMemory = ConcurrentHashMap<String, CachedPlaylistPageSnapshot>()
     @Volatile
     private var exploreMemory: CachedExploreSnapshot? = null
@@ -226,55 +238,127 @@ class YtMusicCacheStore @Inject constructor(
 
     suspend fun saveLibrarySnapshot(
         playlists: List<YtMusicPlaylistCard>,
-        likedPreview: List<StreamItem>,
-        likedTotalHint: Int = likedPreview.size,
+        likedTracks: List<StreamItem>?,
+        isCompleteLikedList: Boolean = false,
+        likedTotalHint: Int = likedTracks?.size ?: 0,
         subscribedArtists: List<ArtistSearchHit>? = null
     ) = withContext(Dispatchers.IO) {
-        val prev = _librarySnapshot.value
-        val mergedLikedUrls = likedPreview.mapTo(HashSet()) { it.url }
-        val finalArtists = subscribedArtists?.map { CachedArtistDto.from(it) }
-            ?: prev?.subscribedArtists.orEmpty()
-        val snapshot = CachedLibrarySnapshot(
-            playlists = playlists.map { CachedPlaylistCardDto.from(it) },
-            likedPreview = likedPreview.map { CachedTrackDto.from(it) },
-            likedUrls = mergedLikedUrls,
-            subscribedArtists = finalArtists,
-            likedTotalHint = maxOf(likedTotalHint, mergedLikedUrls.size),
-            cachedAtMs = System.currentTimeMillis()
-        )
-        persistLibrarySnapshot(snapshot)
+        libraryMutex.withLock {
+            val prev = _librarySnapshot.value
+            val now = System.currentTimeMillis()
+            val finalArtists = subscribedArtists?.map { CachedArtistDto.from(it) }
+                ?: prev?.subscribedArtists.orEmpty()
+
+            if (likedTracks == null) {
+                // Transient VLLM fetch failure — preserve existing liked songs & hearts instead of wiping!
+                val preserved = (prev ?: CachedLibrarySnapshot()).copy(
+                    playlists = playlists.map { CachedPlaylistCardDto.from(it) },
+                    subscribedArtists = finalArtists,
+                    cachedAtMs = now
+                )
+                persistLibrarySnapshot(preserved)
+                return@withLock
+            }
+
+            val normalizedTracks = likedTracks.map { it.copy(url = canonicalYouTubeUrl(it.url)) }
+            val serverUrlSet = normalizedTracks.mapTo(HashSet()) { it.url }
+
+            val activePending = LinkedHashMap<String, PendingLikeMutation>()
+            for ((key, pending) in prev?.pendingLikeMutations.orEmpty()) {
+                val pendingUrl = canonicalYouTubeUrl(pending.item.url)
+                val reflectedByServer = if (pending.liked) {
+                    pendingUrl in serverUrlSet
+                } else {
+                    isCompleteLikedList && pendingUrl !in serverUrlSet
+                }
+                if (!reflectedByServer && (now - pending.timestampMs) < PENDING_LIKE_GRACE_MS) {
+                    activePending[key] = pending
+                }
+            }
+
+            val mergedLikedUrls = if (isCompleteLikedList) {
+                serverUrlSet.toMutableSet()
+            } else {
+                prev?.likedUrls.orEmpty().mapTo(HashSet()) { canonicalYouTubeUrl(it) }.apply {
+                    addAll(serverUrlSet)
+                }
+            }
+            val mergedPreview = normalizedTracks.map { CachedTrackDto.from(it) }.toMutableList()
+
+            // Re-apply recent optimistic likes/unlikes in chronological order so newest sits at index 0
+            for (pending in activePending.values.sortedBy { it.timestampMs }) {
+                val pendingUrl = canonicalYouTubeUrl(pending.item.url)
+                val normalizedDto = pending.item.copy(url = pendingUrl)
+                if (pending.liked) {
+                    mergedLikedUrls.add(pendingUrl)
+                    mergedPreview.removeAll { canonicalYouTubeUrl(it.url) == pendingUrl }
+                    mergedPreview.add(0, normalizedDto)
+                } else {
+                    mergedLikedUrls.remove(pendingUrl)
+                    mergedPreview.removeAll { canonicalYouTubeUrl(it.url) == pendingUrl }
+                }
+            }
+
+            val snapshot = CachedLibrarySnapshot(
+                playlists = playlists.map { CachedPlaylistCardDto.from(it) },
+                likedPreview = mergedPreview.take(MAX_LIKED_PREVIEW),
+                likedUrls = mergedLikedUrls,
+                subscribedArtists = finalArtists,
+                likedTotalHint = maxOf(likedTotalHint, mergedLikedUrls.size),
+                cachedAtMs = now,
+                pendingLikeMutations = activePending
+            )
+            persistLibrarySnapshot(snapshot)
+        }
     }
 
     suspend fun updateLikedOptimistic(item: StreamItem, liked: Boolean) = withContext(Dispatchers.IO) {
-        val current = _librarySnapshot.value ?: CachedLibrarySnapshot()
-        val nextUrls = current.likedUrls.toMutableSet()
-        val nextPreview = current.likedPreview.toMutableList()
-        if (liked) {
-            nextUrls.add(item.url)
-            nextPreview.removeAll { it.url == item.url }
-            nextPreview.add(0, CachedTrackDto.from(item))
-        } else {
-            nextUrls.remove(item.url)
-            nextPreview.removeAll { it.url == item.url }
-        }
-        val nextHint = if (liked) maxOf(current.likedTotalHint + 1, nextUrls.size)
-        else (current.likedTotalHint - 1).coerceAtLeast(nextUrls.size)
-        persistLibrarySnapshot(
-            current.copy(
-                likedPreview = nextPreview.take(120),
-                likedUrls = nextUrls,
-                likedTotalHint = nextHint
-            )
-        )
+        val canonicalUrl = canonicalYouTubeUrl(item.url)
+        val normalizedItem = item.copy(url = canonicalUrl)
+        val key = extractVideoIdFromUrl(canonicalUrl) ?: canonicalUrl
+        val now = System.currentTimeMillis()
 
-        // Also update cached VLLM playlist page if present
-        readPlaylist("VLLM")?.let { vllm ->
-            val updatedTracks = if (liked) {
-                listOf(item) + vllm.tracks.filterNot { it.url == item.url }
+        libraryMutex.withLock {
+            val current = _librarySnapshot.value ?: CachedLibrarySnapshot()
+            val nextUrls = current.likedUrls.mapTo(HashSet()) { canonicalYouTubeUrl(it) }
+            val nextPreview = current.likedPreview.toMutableList()
+            val nextPending = current.pendingLikeMutations.toMutableMap()
+            nextPending[key] = PendingLikeMutation(
+                item = CachedTrackDto.from(normalizedItem),
+                liked = liked,
+                timestampMs = now
+            )
+
+            if (liked) {
+                nextUrls.add(canonicalUrl)
+                nextPreview.removeAll { canonicalYouTubeUrl(it.url) == canonicalUrl }
+                nextPreview.add(0, CachedTrackDto.from(normalizedItem))
             } else {
-                vllm.tracks.filterNot { it.url == item.url }
+                nextUrls.remove(canonicalUrl)
+                nextPreview.removeAll { canonicalYouTubeUrl(it.url) == canonicalUrl }
             }
-            savePlaylist(vllm.copy(tracks = updatedTracks))
+            val nextHint = if (liked) maxOf(current.likedTotalHint + 1, nextUrls.size)
+            else (current.likedTotalHint - 1).coerceAtLeast(nextUrls.size)
+            persistLibrarySnapshot(
+                current.copy(
+                    likedPreview = nextPreview.take(MAX_LIKED_PREVIEW),
+                    likedUrls = nextUrls,
+                    likedTotalHint = nextHint,
+                    pendingLikeMutations = nextPending
+                )
+            )
+        }
+
+        // Also update cached VLLM playlist page atomically if present
+        playlistMutex.withLock {
+            readPlaylistUnlocked("VLLM")?.let { vllm ->
+                val updatedTracks = if (liked) {
+                    listOf(normalizedItem) + vllm.tracks.filterNot { canonicalYouTubeUrl(it.url) == canonicalUrl }
+                } else {
+                    vllm.tracks.filterNot { canonicalYouTubeUrl(it.url) == canonicalUrl }
+                }
+                writePlaylistUnlocked(vllm.copy(tracks = updatedTracks))
+            }
         }
     }
 
@@ -381,18 +465,24 @@ class YtMusicCacheStore @Inject constructor(
     }
 
     suspend fun readPlaylist(browseId: String): RemotePlaylistPage? = withContext(Dispatchers.IO) {
-        val normalized = normalizeBrowseKey(browseId)
-        playlistMemory[normalized]?.let { return@withContext it.toRemotePlaylistPage() }
-        val file = playlistFile(normalized)
-        if (!file.exists()) return@withContext null
-        val decoded = runCatching {
-            json.decodeFromString<CachedPlaylistPageSnapshot>(file.readText())
-        }.getOrNull() ?: return@withContext null
-        playlistMemory[normalized] = decoded
-        decoded.toRemotePlaylistPage()
+        playlistMutex.withLock {
+            readPlaylistUnlocked(browseId)
+        }
     }
 
-    suspend fun savePlaylist(page: RemotePlaylistPage) = withContext(Dispatchers.IO) {
+    private fun readPlaylistUnlocked(browseId: String): RemotePlaylistPage? {
+        val normalized = normalizeBrowseKey(browseId)
+        playlistMemory[normalized]?.let { return it.toRemotePlaylistPage() }
+        val file = playlistFile(normalized)
+        if (!file.exists()) return null
+        val decoded = runCatching {
+            json.decodeFromString<CachedPlaylistPageSnapshot>(file.readText())
+        }.getOrNull() ?: return null
+        playlistMemory[normalized] = decoded
+        return decoded.toRemotePlaylistPage()
+    }
+
+    private fun writePlaylistUnlocked(page: RemotePlaylistPage) {
         val normalized = normalizeBrowseKey(page.browseId)
         val snapshot = CachedPlaylistPageSnapshot(
             browseId = normalized,
@@ -406,20 +496,80 @@ class YtMusicCacheStore @Inject constructor(
         )
         playlistMemory[normalized] = snapshot
         writeJson(playlistFile(normalized), json.encodeToString(snapshot))
+    }
 
-        // If this is Liked Music (VLLM), sync likedUrls in library snapshot too
-        if (normalized.equals("VLLM", ignoreCase = true) && page.tracks.isNotEmpty()) {
-            val lib = _librarySnapshot.value
-            if (lib != null) {
-                val mergedUrls = lib.likedUrls + page.tracks.map { it.url }
+    /**
+     * Persists a playlist page to memory + disk. For Liked Music (`VLLM`), reconciles active
+     * optimistic likes/unlikes and syncs `likedUrls` + `likedPreview` into the library snapshot,
+     * returning the reconciled [RemotePlaylistPage] so newly liked tracks never vanish on open.
+     */
+    suspend fun savePlaylist(page: RemotePlaylistPage): RemotePlaylistPage = withContext(Dispatchers.IO) {
+        val normalized = normalizeBrowseKey(page.browseId)
+        val normalizedTracks = page.tracks.map { it.copy(url = canonicalYouTubeUrl(it.url)) }
+
+        if (!normalized.equals("VLLM", ignoreCase = true)) {
+            val cleanPage = page.copy(tracks = normalizedTracks)
+            playlistMutex.withLock { writePlaylistUnlocked(cleanPage) }
+            return@withContext cleanPage
+        }
+
+        // VLLM reconciliation: preserve recent optimistic likes/unlikes across YT Music lag
+        val now = System.currentTimeMillis()
+        val isCompleteVllm = page.continuation.isNullOrBlank()
+        val reconciledTracks = normalizedTracks.toMutableList()
+        val serverUrlSet = normalizedTracks.mapTo(HashSet()) { it.url }
+
+        libraryMutex.withLock {
+            val lib = _librarySnapshot.value ?: CachedLibrarySnapshot()
+            val activePending = LinkedHashMap<String, PendingLikeMutation>()
+            for ((key, pending) in lib.pendingLikeMutations) {
+                val pendingUrl = canonicalYouTubeUrl(pending.item.url)
+                val reflectedByServer = if (pending.liked) {
+                    pendingUrl in serverUrlSet
+                } else {
+                    isCompleteVllm && pendingUrl !in serverUrlSet
+                }
+                if (!reflectedByServer && (now - pending.timestampMs) < PENDING_LIKE_GRACE_MS) {
+                    activePending[key] = pending
+                }
+            }
+
+            val mergedUrls = if (isCompleteVllm && normalizedTracks.isNotEmpty()) {
+                serverUrlSet.toMutableSet()
+            } else {
+                lib.likedUrls.mapTo(HashSet()) { canonicalYouTubeUrl(it) }.apply {
+                    addAll(serverUrlSet)
+                }
+            }
+
+            for (pending in activePending.values.sortedBy { it.timestampMs }) {
+                val pendingUrl = canonicalYouTubeUrl(pending.item.url)
+                val pendingTrack = pending.item.toStreamItem().copy(url = pendingUrl)
+                if (pending.liked) {
+                    mergedUrls.add(pendingUrl)
+                    reconciledTracks.removeAll { it.url == pendingUrl }
+                    reconciledTracks.add(0, pendingTrack)
+                } else {
+                    mergedUrls.remove(pendingUrl)
+                    reconciledTracks.removeAll { it.url == pendingUrl }
+                }
+            }
+
+            if (reconciledTracks.isNotEmpty() || isCompleteVllm) {
                 persistLibrarySnapshot(
                     lib.copy(
                         likedUrls = mergedUrls,
-                        likedTotalHint = maxOf(lib.likedTotalHint, mergedUrls.size)
+                        likedPreview = reconciledTracks.take(MAX_LIKED_PREVIEW).map { CachedTrackDto.from(it) },
+                        likedTotalHint = maxOf(lib.likedTotalHint, mergedUrls.size),
+                        pendingLikeMutations = activePending
                     )
                 )
             }
         }
+
+        val reconciledPage = page.copy(tracks = reconciledTracks)
+        playlistMutex.withLock { writePlaylistUnlocked(reconciledPage) }
+        reconciledPage
     }
 
     suspend fun readExplore(): ExploreFeedData? = withContext(Dispatchers.IO) {
@@ -514,5 +664,7 @@ class YtMusicCacheStore @Inject constructor(
         const val LIBRARY_TTL_MS = 15 * 60 * 1000L
         const val PLAYLIST_TTL_MS = 15 * 60 * 1000L
         const val EXPLORE_TTL_MS = 60 * 60 * 1000L
+        private const val PENDING_LIKE_GRACE_MS = 10 * 60 * 1000L
+        private const val MAX_LIKED_PREVIEW = 300
     }
 }

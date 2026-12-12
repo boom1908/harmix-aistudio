@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.boom.harmix.extractor.StreamItem
 import com.boom.harmix.innertube.ArtistSearchHit
 import com.boom.harmix.innertube.YtMusicPlaylistCard
+import com.boom.harmix.innertube.isUrlLiked
 import com.boom.harmix.ui.components.Artwork
 import com.boom.harmix.ui.components.EmptyState
 import com.boom.harmix.ui.components.GhostPillButton
@@ -333,7 +334,7 @@ fun LibraryScreen(
                                 title = song.title,
                                 subtitle = song.uploader,
                                 artworkUrl = song.thumbnailUrl,
-                                isLiked = song.url in likedUrls,
+                                isLiked = isUrlLiked(song.url, likedUrls),
                                 onLikeClick = { onToggleLike(song) },
                                 onClick = { onPlayQueue(ytMusicLikedSongs, index) },
                                 onMoreClick = { optionsTarget = song }

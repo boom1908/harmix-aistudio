@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             libraryRepository.getLikedUrls().collect { urls ->
                 likedUrls = urls
-                isLiked = currentTrackUrl?.let { urls.contains(it) } == true
+                isLiked = currentTrackUrl?.let { com.boom.harmix.innertube.isUrlLiked(it, urls) } == true
                 currentTrackUrl?.let { refreshWidgetLibraryState(it) }
             }
         }
@@ -413,7 +413,7 @@ class MainActivity : ComponentActivity() {
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString() ?: ""
                 currentArtworkUrl = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 currentTrackUrl = mediaItem?.mediaId
-                isLiked = mediaItem?.mediaId?.let { likedUrls.contains(it) } == true
+                isLiked = mediaItem?.mediaId?.let { com.boom.harmix.innertube.isUrlLiked(it, likedUrls) } == true
                 prefetchedDurationMs = mediaItem?.mediaMetadata?.extras?.getLong("harmix_duration_ms") ?: 0L
                 rawPlayerDurationMs = 0L
                 lyricsResult = null
@@ -801,9 +801,13 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, err.message ?: "Couldn't update like", Toast.LENGTH_SHORT).show()
                 return@launch
             }
-            if (item.url == currentTrackUrl) {
+            val currentUrl = currentTrackUrl
+            if (currentUrl != null &&
+                com.boom.harmix.innertube.canonicalYouTubeUrl(item.url) ==
+                com.boom.harmix.innertube.canonicalYouTubeUrl(currentUrl)
+            ) {
                 isLiked = liked
-                refreshWidgetLibraryState(item.url)
+                refreshWidgetLibraryState(currentUrl)
             }
         }
     }
@@ -969,7 +973,7 @@ class MainActivity : ComponentActivity() {
         currentArtist = startItem.uploader
         currentArtworkUrl = startItem.thumbnailUrl
         currentTrackUrl = startItem.url
-        isLiked = likedUrls.contains(startItem.url)
+        isLiked = com.boom.harmix.innertube.isUrlLiked(startItem.url, likedUrls)
         prefetchedDurationMs = (startItem.durationSeconds ?: 0) * 1000L
         rawPlayerDurationMs = 0L
         lastPlayedStore.save(
