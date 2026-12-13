@@ -1,0 +1,328 @@
+=== Harmix Diagnostic Log Report ===
+App: v0.1.37 (build 37)
+Device: TECNO TECNO LJ8 (Android 15, SDK 35)
+Generated: 2026-12-13 11:45:34
+
+--- App Event Buffer (28 entries) ---
+11:39:59.946 [I/MainActivity] Harmix started (v0.1.37 (build 37))
+11:40:03.063 [D/HarmixInnerTube] Audio player VISIONOS skipped (UNPLAYABLE: Sign in to confirm you’re not a bot) for 53PvIYucaFc
+11:40:03.074 [I/HarmixUpdater] Checking GitHub Releases (manual=false, installed=v0.1.37 (build 37))
+11:40:03.750 [I/HarmixInnerTube] Resolved audio for 53PvIYucaFc via ANDROID_VR
+11:40:03.774 [I/HarmixUpdater] Latest release: v0.1.37 (build=37, isNewer=false)
+11:40:04.315 [I/HarmixInnerTubeRepo] Refreshed YT Music cache: 11 playlists, 242 liked (complete=true), 10 artists
+11:40:34.543 [I/HarmixInnerTube] Resolved audio for slL2-2sNW_E via ANDROID_VR
+11:40:36.230 [I/HarmixInnerTube] Resolved audio for XD13fvExM6Q via ANDROID_VR
+11:40:36.809 [I/HarmixHistorySync] Synced YT Music history start for slL2-2sNW_E (HTTP 204)
+11:40:41.266 [D/HarmixHistorySync] YT Music ATR ping for slL2-2sNW_E (HTTP 204)
+11:41:05.304 [D/HarmixHistorySync] YT Music watchtime 30s for slL2-2sNW_E (HTTP 204)
+11:41:35.382 [D/HarmixHistorySync] YT Music watchtime 60s for slL2-2sNW_E (HTTP 204)
+11:42:05.452 [D/HarmixHistorySync] YT Music watchtime 90s for slL2-2sNW_E (HTTP 204)
+11:42:35.570 [D/HarmixHistorySync] YT Music watchtime 120s for slL2-2sNW_E (HTTP 204)
+11:43:05.676 [D/HarmixHistorySync] YT Music watchtime 150s for slL2-2sNW_E (HTTP 204)
+11:43:31.408 [E/HarmixPlayback] ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403 | ExoPlaybackException: Source error
+11:43:31.409 [W/HarmixInnerTube] Demoting audio client ANDROID_VR for 15m after playback HTTP failure
+11:43:31.409 [I/HarmixPlayback] Retrying https://www.youtube.com/watch?v=XD13fvExM6Q with next audio client after ERROR_CODE_IO_BAD_HTTP_STATUS
+11:43:31.424 [E/Playback] Player error: ERROR_CODE_IO_BAD_HTTP_STATUS | ExoPlaybackException: Source error
+11:45:20.294 [D/HarmixHistorySync] YT Music watchtime 175s for slL2-2sNW_E (final) (HTTP -1)
+11:45:20.295 [D/HarmixInnerTube] Audio player VISIONOS error for Lwrkid2LBHE: timeout
+11:45:20.318 [D/HarmixInnerTube] Audio player VISIONOS error for XD13fvExM6Q: timeout
+11:45:20.333 [D/HarmixInnerTube] Audio player IOS error for Lwrkid2LBHE: Unable to resolve host "www.youtube.com": No address associated with hostname
+11:45:20.345 [D/HarmixInnerTube] Audio player IOS error for XD13fvExM6Q: Unable to resolve host "www.youtube.com": No address associated with hostname
+11:45:20.348 [D/HarmixInnerTube] Audio player ANDROID_VR error for Lwrkid2LBHE: Unable to resolve host "www.youtube.com": No address associated with hostname
+11:45:20.348 [W/HarmixInnerTube] All InnerTube audio clients skipped for Lwrkid2LBHE (VISIONOS=ERR, IOS=ERR, ANDROID_VR=ERR)
+11:45:20.351 [D/HarmixInnerTube] Audio player ANDROID_VR error for XD13fvExM6Q: Unable to resolve host "www.youtube.com": No address associated with hostname
+11:45:20.352 [W/HarmixInnerTube] All InnerTube audio clients skipped for XD13fvExM6Q (VISIONOS=ERR, IOS=ERR, ANDROID_VR=ERR)
+
+--- Process Logcat ---
+--------- beginning of main
+12-13 11:43:31.351 I/CCodecConfig(19409): query failed after returning 8 values (BAD_INDEX)
+12-13 11:43:31.353 W/Codec2Client(19409): query -- param skipped: index = 1342179345.
+12-13 11:43:31.353 W/Codec2Client(19409): query -- param skipped: index = 2415921170.
+12-13 11:43:31.360 I/hw-BpHwBinder(19409): onLastStrongRef automatically unlinking death recipients
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409): Playback error
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):   androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at android.os.HandlerThread.run(HandlerThread.java:85)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):   Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.okhttp.OkHttpDataSource.open(OkHttpDataSource.java:304)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at com.boom.harmix.playback.ChunkedDataSource.openChunk(ChunkedDataSource.kt:79)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at com.boom.harmix.playback.ChunkedDataSource.open(ChunkedDataSource.kt:68)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.TeeDataSource.open(TeeDataSource.java:54)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.cache.CacheDataSource.openNextSource(CacheDataSource.java:802)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.cache.CacheDataSource.open(CacheDataSource.java:615)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at com.boom.harmix.playback.AudioCacheManager$ToggleableCacheDataSource.open(AudioCacheManager.kt:215)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:43:31.379 E/ExoPlayerImplInternal(19409):       at java.lang.Thread.run(Thread.java:1571)
+12-13 11:43:31.408 E/HarmixPlayback(19409): Playback error
+12-13 11:43:31.408 E/HarmixPlayback(19409): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-13 11:43:31.408 E/HarmixPlayback(19409): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.okhttp.OkHttpDataSource.open(OkHttpDataSource.java:304)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at com.boom.harmix.playback.ChunkedDataSource.openChunk(ChunkedDataSource.kt:79)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at com.boom.harmix.playback.ChunkedDataSource.open(ChunkedDataSource.kt:68)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.TeeDataSource.open(TeeDataSource.java:54)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.cache.CacheDataSource.openNextSource(CacheDataSource.java:802)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.cache.CacheDataSource.open(CacheDataSource.java:615)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at com.boom.harmix.playback.AudioCacheManager$ToggleableCacheDataSource.open(AudioCacheManager.kt:215)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:43:31.408 E/HarmixPlayback(19409): ExoPlayer error (ERROR_CODE_IO_BAD_HTTP_STATUS): Response code: 403
+12-13 11:43:31.408 E/HarmixPlayback(19409): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-13 11:43:31.408 E/HarmixPlayback(19409): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.okhttp.OkHttpDataSource.open(OkHttpDataSource.java:304)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at com.boom.harmix.playback.ChunkedDataSource.openChunk(ChunkedDataSource.kt:79)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at com.boom.harmix.playback.ChunkedDataSource.open(ChunkedDataSource.kt:68)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.TeeDataSource.open(TeeDataSource.java:54)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.cache.CacheDataSource.openNextSource(CacheDataSource.java:802)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.cache.CacheDataSource.open(CacheDataSource.java:615)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at com.boom.harmix.playback.AudioCacheManager$ToggleableCacheDataSource.open(AudioCacheManager.kt:215)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:43:31.408 E/HarmixPlayback(19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:43:31.409 W/HarmixInnerTube(19409): Demoting audio client ANDROID_VR for 15m after playback HTTP failure
+12-13 11:43:31.409 I/HarmixPlayback(19409): Retrying https://www.youtube.com/watch?v=XD13fvExM6Q with next audio client after ERROR_CODE_IO_BAD_HTTP_STATUS
+12-13 11:43:31.424 E/Harmix  (19409): Playback error
+12-13 11:43:31.424 E/Harmix  (19409): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-13 11:43:31.424 E/Harmix  (19409): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.424 E/Harmix  (19409): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.424 E/Harmix  (19409): 	at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.424 E/Harmix  (19409): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-13 11:43:31.424 E/Harmix  (19409): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.okhttp.OkHttpDataSource.open(OkHttpDataSource.java:304)
+12-13 11:43:31.424 E/Harmix  (19409): 	at com.boom.harmix.playback.ChunkedDataSource.openChunk(ChunkedDataSource.kt:79)
+12-13 11:43:31.424 E/Harmix  (19409): 	at com.boom.harmix.playback.ChunkedDataSource.open(ChunkedDataSource.kt:68)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.TeeDataSource.open(TeeDataSource.java:54)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.cache.CacheDataSource.openNextSource(CacheDataSource.java:802)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.cache.CacheDataSource.open(CacheDataSource.java:615)
+12-13 11:43:31.424 E/Harmix  (19409): 	at com.boom.harmix.playback.AudioCacheManager$ToggleableCacheDataSource.open(AudioCacheManager.kt:215)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-13 11:43:31.424 E/Harmix  (19409): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-13 11:43:31.424 E/Harmix  (19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:43:31.424 E/Harmix  (19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:43:31.424 E/Harmix  (19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:43:31.424 E/Playback(19409): Player error: ERROR_CODE_IO_BAD_HTTP_STATUS
+12-13 11:43:31.424 E/Playback(19409): androidx.media3.exoplayer.ExoPlaybackException: Source error
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleIoException(ExoPlayerImplInternal.java:736)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.exoplayer.ExoPlayerImplInternal.handleMessage(ExoPlayerImplInternal.java:708)
+12-13 11:43:31.424 E/Playback(19409): 	at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.424 E/Playback(19409): 	at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.424 E/Playback(19409): 	at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.424 E/Playback(19409): 	at android.os.HandlerThread.run(HandlerThread.java:85)
+12-13 11:43:31.424 E/Playback(19409): Caused by: androidx.media3.datasource.HttpDataSource$InvalidResponseCodeException: Response code: 403
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.okhttp.OkHttpDataSource.open(OkHttpDataSource.java:304)
+12-13 11:43:31.424 E/Playback(19409): 	at com.boom.harmix.playback.ChunkedDataSource.openChunk(ChunkedDataSource.kt:79)
+12-13 11:43:31.424 E/Playback(19409): 	at com.boom.harmix.playback.ChunkedDataSource.open(ChunkedDataSource.kt:68)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.DefaultDataSource.open(DefaultDataSource.java:275)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.ResolvingDataSource.open(ResolvingDataSource.java:110)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.TeeDataSource.open(TeeDataSource.java:54)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.cache.CacheDataSource.openNextSource(CacheDataSource.java:802)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.cache.CacheDataSource.open(CacheDataSource.java:615)
+12-13 11:43:31.424 E/Playback(19409): 	at com.boom.harmix.playback.AudioCacheManager$ToggleableCacheDataSource.open(AudioCacheManager.kt:215)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.datasource.StatsDataSource.open(StatsDataSource.java:86)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.exoplayer.source.ProgressiveMediaPeriod$ExtractingLoadable.load(ProgressiveMediaPeriod.java:1045)
+12-13 11:43:31.424 E/Playback(19409): 	at androidx.media3.exoplayer.upstream.Loader$LoadTask.run(Loader.java:421)
+12-13 11:43:31.424 E/Playback(19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:43:31.424 E/Playback(19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:43:31.424 E/Playback(19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:43:31.498 E/MSessionService(19409): Failed to start foreground
+12-13 11:43:31.498 E/MSessionService(19409):   android.app.ForegroundServiceStartNotAllowedException: startForegroundService() not allowed due to mAllowStartForeground false: service com.boom.harmix/.playback.HarmixPlaybackService
+12-13 11:43:31.498 E/MSessionService(19409):       at android.app.ForegroundServiceStartNotAllowedException$1.createFromParcel(ForegroundServiceStartNotAllowedException.java:54)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.app.ForegroundServiceStartNotAllowedException$1.createFromParcel(ForegroundServiceStartNotAllowedException.java:50)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Parcel.readParcelableInternal(Parcel.java:5085)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Parcel.readParcelable(Parcel.java:5067)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Parcel.createExceptionOrNull(Parcel.java:3247)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Parcel.createException(Parcel.java:3236)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Parcel.readException(Parcel.java:3219)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Parcel.readException(Parcel.java:3161)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.app.IActivityManager$Stub$Proxy.startService(IActivityManager.java:6884)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.app.ContextImpl.startServiceCommon(ContextImpl.java:2143)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.app.ContextImpl.startForegroundService(ContextImpl.java:2108)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.content.ContextWrapper.startForegroundService(ContextWrapper.java:853)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.core.content.ContextCompat$Api26Impl.startForegroundService(ContextCompat.java:871)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.core.content.ContextCompat.startForegroundService(ContextCompat.java:563)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.startForeground(MediaNotificationManager.java:366)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.updateNotificationInternal(MediaNotificationManager.java:223)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.lambda$updateNotification$6$androidx-media3-session-MediaNotificationManager(MediaNotificationManager.java:179)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$$ExternalSyntheticLambda3.run(D8$$SyntheticClass:0)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.common.util.Util.postOrRun(Util.java:794)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.lambda$new$0(MediaNotificationManager.java:81)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$$ExternalSyntheticLambda2.execute(D8$$SyntheticClass:0)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.lambda$updateNotification$7$androidx-media3-session-MediaNotificationManager(MediaNotificationManager.java:177)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$$ExternalSyntheticLambda6.run(D8$$SyntheticClass:0)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.common.util.Util.postOrRun(Util.java:794)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.updateNotification(MediaNotificationManager.java:171)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaSessionService.onUpdateNotification(MediaSessionService.java:587)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaSessionService.onUpdateNotificationInternal(MediaSessionService.java:623)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$MediaControllerListener.onEvents(MediaNotificationManager.java:358)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaControllerImplBase.lambda$new$0$androidx-media3-session-MediaControllerImplBase(MediaControllerImplBase.java:164)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.session.MediaControllerImplBase$$ExternalSyntheticLambda73.invoke(D8$$SyntheticClass:0)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet$ListenerHolder.iterationFinished(ListenerSet.java:350)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet.handleMessage(ListenerSet.java:294)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet.$r8$lambda$rFcF5Pkb99AL585p5-2u78YfNkY(ListenerSet.java:0)
+12-13 11:43:31.498 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet$$ExternalSyntheticLambda0.handleMessage(D8$$SyntheticClass:0)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.498 E/MSessionService(19409):       at android.app.ActivityThread.main(ActivityThread.java:9105)
+12-13 11:43:31.498 E/MSessionService(19409):       at java.lang.reflect.Method.invoke(Native Method)
+12-13 11:43:31.498 E/MSessionService(19409):       at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:627)
+12-13 11:43:31.498 E/MSessionService(19409):       at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:970)
+12-13 11:43:31.533 E/MSessionService(19409): Failed to start foreground
+12-13 11:43:31.533 E/MSessionService(19409):   android.app.ForegroundServiceStartNotAllowedException: startForegroundService() not allowed due to mAllowStartForeground false: service com.boom.harmix/.playback.HarmixPlaybackService
+12-13 11:43:31.533 E/MSessionService(19409):       at android.app.ForegroundServiceStartNotAllowedException$1.createFromParcel(ForegroundServiceStartNotAllowedException.java:54)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.app.ForegroundServiceStartNotAllowedException$1.createFromParcel(ForegroundServiceStartNotAllowedException.java:50)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Parcel.readParcelableInternal(Parcel.java:5085)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Parcel.readParcelable(Parcel.java:5067)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Parcel.createExceptionOrNull(Parcel.java:3247)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Parcel.createException(Parcel.java:3236)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Parcel.readException(Parcel.java:3219)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Parcel.readException(Parcel.java:3161)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.app.IActivityManager$Stub$Proxy.startService(IActivityManager.java:6884)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.app.ContextImpl.startServiceCommon(ContextImpl.java:2143)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.app.ContextImpl.startForegroundService(ContextImpl.java:2108)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.content.ContextWrapper.startForegroundService(ContextWrapper.java:853)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.core.content.ContextCompat$Api26Impl.startForegroundService(ContextCompat.java:871)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.core.content.ContextCompat.startForegroundService(ContextCompat.java:563)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.startForeground(MediaNotificationManager.java:366)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.updateNotificationInternal(MediaNotificationManager.java:223)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.lambda$updateNotification$6$androidx-media3-session-MediaNotificationManager(MediaNotificationManager.java:179)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$$ExternalSyntheticLambda3.run(D8$$SyntheticClass:0)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.common.util.Util.postOrRun(Util.java:794)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.lambda$new$0(MediaNotificationManager.java:81)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$$ExternalSyntheticLambda2.execute(D8$$SyntheticClass:0)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.lambda$updateNotification$7$androidx-media3-session-MediaNotificationManager(MediaNotificationManager.java:177)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$$ExternalSyntheticLambda6.run(D8$$SyntheticClass:0)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.common.util.Util.postOrRun(Util.java:794)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager.updateNotification(MediaNotificationManager.java:171)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaSessionService.onUpdateNotification(MediaSessionService.java:587)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaSessionService.onUpdateNotificationInternal(MediaSessionService.java:623)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaNotificationManager$MediaControllerListener.onEvents(MediaNotificationManager.java:358)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaControllerImplBase.lambda$new$0$androidx-media3-session-MediaControllerImplBase(MediaControllerImplBase.java:164)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.session.MediaControllerImplBase$$ExternalSyntheticLambda73.invoke(D8$$SyntheticClass:0)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet$ListenerHolder.iterationFinished(ListenerSet.java:350)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet.handleMessage(ListenerSet.java:294)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet.$r8$lambda$rFcF5Pkb99AL585p5-2u78YfNkY(ListenerSet.java:0)
+12-13 11:43:31.533 E/MSessionService(19409):       at androidx.media3.common.util.ListenerSet$$ExternalSyntheticLambda0.handleMessage(D8$$SyntheticClass:0)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Handler.dispatchMessage(Handler.java:103)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Looper.loopOnce(Looper.java:311)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.os.Looper.loop(Looper.java:408)
+12-13 11:43:31.533 E/MSessionService(19409):       at android.app.ActivityThread.main(ActivityThread.java:9105)
+12-13 11:43:31.533 E/MSessionService(19409):       at java.lang.reflect.Method.invoke(Native Method)
+12-13 11:43:31.533 E/MSessionService(19409):       at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:627)
+12-13 11:43:31.533 E/MSessionService(19409):       at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:970)
+12-13 11:43:36.474 W/HarmixWidget(19409): Skipping widget artwork download (offline or unreachable): timeout
+12-13 11:43:36.477 W/HarmixWidget(19409): Skipping widget artwork download (offline or unreachable): timeout
+12-13 11:43:39.407 W/MediaSessionLegacyStub(19409): Failed to load bitmap: java.net.SocketTimeoutException: timeout
+12-13 11:43:39.408 W/NotificationProvider(19409): Failed to load bitmap: java.net.SocketTimeoutException: timeout
+12-13 11:45:20.340 W/Firestore(19409): (26.5.0) [WriteStream]: (bebb9a2) Stream closed with status: Status{code=UNAVAILABLE, description=End of stream or IOException, cause=null}.
+12-13 11:45:20.342 W/ManagedChannelImpl(19409): [{0}] Failed to resolve name. status={1}
+12-13 11:45:20.348 W/HarmixInnerTube(19409): All InnerTube audio clients skipped for Lwrkid2LBHE (VISIONOS=ERR, IOS=ERR, ANDROID_VR=ERR)
+12-13 11:45:20.351 W/HarmixInnerTube(19409): All InnerTube audio clients skipped for XD13fvExM6Q (VISIONOS=ERR, IOS=ERR, ANDROID_VR=ERR)
+12-13 11:45:20.352 W/Firestore(19409): (26.5.0) [WriteStream]: (bebb9a2) Stream closed with status: Status{code=UNAVAILABLE, description=Unable to resolve host firestore.googleapis.com, cause=java.lang.RuntimeException: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-13 11:45:20.352 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:223)
+12-13 11:45:20.352 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.doResolve(DnsNameResolver.java:282)
+12-13 11:45:20.352 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver$Resolve.run(DnsNameResolver.java:318)
+12-13 11:45:20.352 W/Firestore(19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:45:20.352 W/Firestore(19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:45:20.352 W/Firestore(19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:45:20.352 W/Firestore(19409): Caused by: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-13 11:45:20.352 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:156)
+12-13 11:45:20.352 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupAllHostAddr(Inet6AddressImpl.java:103)
+12-13 11:45:20.352 W/Firestore(19409): 	at java.net.InetAddress.getAllByName(InetAddress.java:1154)
+12-13 11:45:20.352 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver$JdkAddressResolver.resolveAddress(DnsNameResolver.java:632)
+12-13 11:45:20.352 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:219)
+12-13 11:45:20.352 W/Firestore(19409): 	... 5 more
+12-13 11:45:20.352 W/Firestore(19409): Caused by: android.system.GaiException: android_getaddrinfo failed: EAI_NODATA (No address associated with hostname)
+12-13 11:45:20.352 W/Firestore(19409): 	at libcore.io.Linux.android_getaddrinfo(Native Method)
+12-13 11:45:20.352 W/Firestore(19409): 	at libcore.io.ForwardingOs.android_getaddrinfo(ForwardingOs.java:125)
+12-13 11:45:20.352 W/Firestore(19409): 	at libcore.io.BlockGuardOs.android_getaddrinfo(BlockGuardOs.java:224)
+12-13 11:45:20.352 W/Firestore(19409): 	at libcore.io.ForwardingOs.android_getaddrinfo(ForwardingOs.java:125)
+12-13 11:45:20.352 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:135)
+12-13 11:45:20.352 W/Firestore(19409): 	... 9 more
+12-13 11:45:20.352 W/Firestore(19409): }.
+12-13 11:45:20.972 W/Firestore(19409): (26.5.0) [WriteStream]: (bebb9a2) Stream closed with status: Status{code=UNAVAILABLE, description=Unable to resolve host firestore.googleapis.com, cause=java.lang.RuntimeException: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-13 11:45:20.972 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:223)
+12-13 11:45:20.972 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.doResolve(DnsNameResolver.java:282)
+12-13 11:45:20.972 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver$Resolve.run(DnsNameResolver.java:318)
+12-13 11:45:20.972 W/Firestore(19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:45:20.972 W/Firestore(19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:45:20.972 W/Firestore(19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:45:20.972 W/Firestore(19409): Caused by: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-13 11:45:20.972 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:156)
+12-13 11:45:20.972 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupAllHostAddr(Inet6AddressImpl.java:103)
+12-13 11:45:20.972 W/Firestore(19409): 	at java.net.InetAddress.getAllByName(InetAddress.java:1154)
+12-13 11:45:20.972 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver$JdkAddressResolver.resolveAddress(DnsNameResolver.java:632)
+12-13 11:45:20.972 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:219)
+12-13 11:45:20.972 W/Firestore(19409): 	... 5 more
+12-13 11:45:20.972 W/Firestore(19409): Caused by: android.system.GaiException: android_getaddrinfo failed: EAI_NODATA (No address associated with hostname)
+12-13 11:45:20.972 W/Firestore(19409): 	at libcore.io.Linux.android_getaddrinfo(Native Method)
+12-13 11:45:20.972 W/Firestore(19409): 	at libcore.io.ForwardingOs.android_getaddrinfo(ForwardingOs.java:125)
+12-13 11:45:20.972 W/Firestore(19409): 	at libcore.io.BlockGuardOs.android_getaddrinfo(BlockGuardOs.java:224)
+12-13 11:45:20.972 W/Firestore(19409): 	at libcore.io.ForwardingOs.android_getaddrinfo(ForwardingOs.java:125)
+12-13 11:45:20.972 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:135)
+12-13 11:45:20.972 W/Firestore(19409): 	... 9 more
+12-13 11:45:20.972 W/Firestore(19409): }.
+12-13 11:45:21.241 W/ManagedChannelImpl(19409): [{0}] Failed to resolve name. status={1}
+12-13 11:45:22.307 W/Firestore(19409): (26.5.0) [WriteStream]: (bebb9a2) Stream closed with status: Status{code=UNAVAILABLE, description=Unable to resolve host firestore.googleapis.com, cause=java.lang.RuntimeException: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-13 11:45:22.307 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:223)
+12-13 11:45:22.307 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.doResolve(DnsNameResolver.java:282)
+12-13 11:45:22.307 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver$Resolve.run(DnsNameResolver.java:318)
+12-13 11:45:22.307 W/Firestore(19409): 	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+12-13 11:45:22.307 W/Firestore(19409): 	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+12-13 11:45:22.307 W/Firestore(19409): 	at java.lang.Thread.run(Thread.java:1571)
+12-13 11:45:22.307 W/Firestore(19409): Caused by: java.net.UnknownHostException: Unable to resolve host "firestore.googleapis.com": No address associated with hostname
+12-13 11:45:22.307 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupHostByName(Inet6AddressImpl.java:124)
+12-13 11:45:22.307 W/Firestore(19409): 	at java.net.Inet6AddressImpl.lookupAllHostAddr(Inet6AddressImpl.java:103)
+12-13 11:45:22.307 W/Firestore(19409): 	at java.net.InetAddress.getAllByName(InetAddress.java:1154)
+12-13 11:45:22.307 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver$JdkAddressResolver.resolveAddress(DnsNameResolver.java:632)
+12-13 11:45:22.307 W/Firestore(19409): 	at io.grpc.internal.DnsNameResolver.resolveAddresses(DnsNameResolver.java:219)
+12-13 11:45:22.307 W/Firestore(19409): 	... 5 more
+12-13 11:45:22.307 W/Firestore(19409): }.
+12-13 11:45:22.647 W/InsetsSourceConsumer(19409): setControl isNavigationBarPositonChanged
+12-13 11:45:23.908 W/WindowOnBackDispatcher(19409): OnBackInvokedCallback is not enabled for the application.
+12-13 11:45:23.908 W/WindowOnBackDispatcher(19409): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-13 11:45:25.538 W/InsetsSourceConsumer(19409): setControl isNavigationBarPositonChanged
+12-13 11:45:26.888 W/InsetsSourceConsumer(19409): setControl isNavigationBarPositonChanged
+12-13 11:45:30.601 W/WindowOnBackDispatcher(19409): OnBackInvokedCallback is not enabled for the application.
+12-13 11:45:30.601 W/WindowOnBackDispatcher(19409): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.
+12-13 11:45:32.488 W/python.stderr(19409): ERROR: [youtube] XD13fvExM6Q: Requested format is not available. Use --list-formats for a list of available formats
+12-13 11:45:33.646 W/python.stderr(19409): ERROR: [youtube] Lwrkid2LBHE: Requested format is not available. Use --list-formats for a list of available formats
+12-13 11:45:34.217 W/WindowOnBackDispatcher(19409): OnBackInvokedCallback is not enabled for the application.
+12-13 11:45:34.217 W/WindowOnBackDispatcher(19409): Set 'android:enableOnBackInvokedCallback="true"' in the application manifest.

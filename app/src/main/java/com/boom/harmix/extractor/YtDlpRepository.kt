@@ -1,6 +1,8 @@
 package com.boom.harmix.extractor
 
 import android.util.Log
+import com.boom.harmix.core.NetworkMonitor
+import com.boom.harmix.core.OfflineException
 import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.innertube.InnertubeClient
 import com.boom.harmix.innertube.YtMusicSessionStore
@@ -9,6 +11,10 @@ import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,7 +31,8 @@ data class AudioStreamResult(
 @Singleton
 class YtDlpRepository @Inject constructor(
     private val innertubeClient: InnertubeClient,
-    private val sessionStore: YtMusicSessionStore
+    private val sessionStore: YtMusicSessionStore,
+    private val networkMonitor: NetworkMonitor
 ) {
 
     private data class CacheEntry(val result: AudioStreamResult, val expiresAtMillis: Long)
@@ -33,23 +40,37 @@ class YtDlpRepository @Inject constructor(
     private val cache = ConcurrentHashMap<String, CacheEntry>()
 
     /** Blocking resolve — safe to call from ExoPlayer's loader thread. */
-    fun getAudioStreamUrlBlocking(videoIdOrUrl: String): AudioStreamResult {
-        cache[videoIdOrUrl]?.let { entry ->
-            if (entry.expiresAtMillis > System.currentTimeMillis()) return entry.result
-            cache.remove(videoIdOrUrl)
+    fun getAudioStreamUrlBlocking(
+        videoIdOrUrl: String,
+        excludeClient: String? = null
+    ): AudioStreamResult {
+        if (excludeClient == null) {
+            cache[videoIdOrUrl]?.let { entry ->
+                if (entry.expiresAtMillis > System.currentTimeMillis()) return entry.result
+                cache.remove(videoIdOrUrl)
+            }
+        }
+
+        if (!networkMonitor.isOnline()) {
+            throw OfflineException()
         }
 
         val started = System.currentTimeMillis()
         val videoId = extractVideoId(videoIdOrUrl)
 
-        // 1. Primary path: Pure Kotlin InnerTube player resolver (ANDROID_VR, authenticated TVHTML5,
-        //    TVHTML5_SIMPLY_EMBEDDED, IOS, VISIONOS, etc.) verified with a real GET byte probe.
+        // 1. Primary path: Pure Kotlin InnerTube player resolver (VISIONOS, ANDROID_VR, IOS)
+        //    verified with a real GET byte probe.
         if (videoId != null) {
-            val direct = runCatching {
-                innertubeClient.resolveAudioStreamBlocking(videoId)
-            }.onFailure { err ->
-                AppLogger.w(TAG, "InnerTube audio resolve error for $videoId: ${err.message}")
-            }.getOrNull()
+            val direct = try {
+                innertubeClient.resolveAudioStreamBlocking(videoId, excludeClient)
+            } catch (e: OfflineException) {
+                // Never wake Chaquopy Python yt-dlp when offline or blocked by a firewall
+                throw e
+            } catch (e: Exception) {
+                if (isConnectivityException(e)) throw OfflineException()
+                AppLogger.w(TAG, "InnerTube audio resolve error for $videoId: ${e.message}")
+                null
+            }
 
             if (direct != null) {
                 val result = AudioStreamResult(
@@ -60,10 +81,15 @@ class YtDlpRepository @Inject constructor(
                     clientName = direct.clientName,
                     isHls = direct.isHls
                 )
-                cache[videoIdOrUrl] = CacheEntry(result, System.currentTimeMillis() + CACHE_TTL_MS)
+                val ttlMs = ttlForClient(direct.clientName)
+                cache[videoIdOrUrl] = CacheEntry(result, System.currentTimeMillis() + ttlMs)
                 Log.d(TAG, "Resolved $videoId via ${direct.clientName} in ${System.currentTimeMillis() - started}ms")
                 return result
             }
+        }
+
+        if (!networkMonitor.isOnline()) {
+            throw OfflineException()
         }
 
         // 2. Secondary fallback: Python yt-dlp extractor (with user's YT cookies when signed in)
@@ -72,6 +98,7 @@ class YtDlpRepository @Inject constructor(
             val module = Python.getInstance().getModule("harmix_engine")
             module.callAttr("get_audio_url", videoIdOrUrl, cookie).toString()
         } catch (e: Exception) {
+            if (isConnectivityException(e)) throw OfflineException()
             Log.e(TAG, "Extraction failed for $videoIdOrUrl", e)
             AppLogger.e(TAG, "Extraction failed for $videoIdOrUrl: ${e.message}", e)
             throw RuntimeException("Couldn't load this song: ${e.message}", e)
@@ -114,9 +141,23 @@ class YtDlpRepository @Inject constructor(
     }
 
     /**
+     * Inline blocking refresh invoked by [com.boom.harmix.playback.ChunkedDataSource] when a
+     * googlevideo.com URL returns HTTP 403/410. Demotes [failedClient] and resolves a fresh URL.
+     */
+    fun refreshAudioStreamBlocking(videoIdOrUrl: String, failedClient: String?): AudioStreamResult? {
+        reportPlaybackStreamFailed(videoIdOrUrl, failedClient)
+        return runCatching {
+            getAudioStreamUrlBlocking(videoIdOrUrl, excludeClient = failedClient)
+        }.onFailure { err ->
+            AppLogger.w(TAG, "Inline stream refresh failed for $videoIdOrUrl: ${err.message}")
+        }.getOrNull()
+    }
+
+    /**
      * Fetches a verified HLS (.m3u8) fallback stream when progressive streams fail with HTTP 403.
      */
     suspend fun getHlsFallbackStream(videoIdOrUrl: String): AudioStreamResult? = withContext(Dispatchers.IO) {
+        if (!networkMonitor.isOnline()) return@withContext null
         val videoId = extractVideoId(videoIdOrUrl) ?: return@withContext null
         val hls = runCatching {
             innertubeClient.resolveHlsAudioStreamBlocking(videoId)
@@ -161,11 +202,31 @@ class YtDlpRepository @Inject constructor(
 
     /** Warms the cache for an upcoming track so the next skip starts instantly. */
     suspend fun prefetch(videoIdOrUrl: String) = withContext(Dispatchers.IO) {
+        if (!networkMonitor.isOnline()) return@withContext
         val cached = cache[videoIdOrUrl]
         if (cached != null && cached.expiresAtMillis > System.currentTimeMillis()) return@withContext
         runCatching { getAudioStreamUrlBlocking(videoIdOrUrl) }
             .onFailure { Log.w(TAG, "Prefetch failed for $videoIdOrUrl: ${it.message}") }
         Unit
+    }
+
+    private fun ttlForClient(clientName: String): Long =
+        if (clientName == "ANDROID_VR") ANDROID_VR_CACHE_TTL_MS else CACHE_TTL_MS
+
+    private fun isConnectivityException(error: Throwable?): Boolean {
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is OfflineException ||
+                cur is UnknownHostException ||
+                cur is ConnectException ||
+                cur is SocketTimeoutException ||
+                cur is NoRouteToHostException
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     private fun extractVideoId(input: String): String? {
@@ -179,6 +240,8 @@ class YtDlpRepository @Inject constructor(
 
     private companion object {
         const val TAG = "HarmixExtractor"
-        const val CACHE_TTL_MS = 3L * 60 * 60 * 1000
+        // ANDROID_VR stream URLs aggressively 403 after ~2 minutes of idle time
+        const val ANDROID_VR_CACHE_TTL_MS = 75L * 1000
+        const val CACHE_TTL_MS = 30L * 60 * 1000
     }
 }

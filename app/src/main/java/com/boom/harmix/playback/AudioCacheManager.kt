@@ -10,7 +10,9 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.SimpleCache
+import com.boom.harmix.core.NetworkMonitor
 import com.boom.harmix.diagnostics.AppLogger
 import com.boom.harmix.innertube.YtMusicSessionStore
 import com.boom.harmix.innertube.extractVideoIdFromUrl
@@ -41,7 +43,8 @@ import javax.inject.Singleton
 @Singleton
 class AudioCacheManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val sessionStore: YtMusicSessionStore
+    private val sessionStore: YtMusicSessionStore,
+    private val networkMonitor: NetworkMonitor
 ) {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -63,7 +66,13 @@ class AudioCacheManager @Inject constructor(
     private val cacheKeyFactory = CacheKeyFactory { spec ->
         val raw = extractStableId(spec.uri)
         val qualityTag = sessionStore.audioQuality.value.id
-        "${raw}#audio_v2#${qualityTag}"
+        val preferredKey = "${raw}#audio_v2#${qualityTag}"
+        val cache = simpleCache
+        if (cache != null && !hasCachedData(cache, preferredKey) && !networkMonitor.isOnline()) {
+            findAnyCachedKey(cache, raw) ?: preferredKey
+        } else {
+            preferredKey
+        }
     }
 
     init {
@@ -158,6 +167,69 @@ class AudioCacheManager @Inject constructor(
             _cacheUsedBytes.value = cache.cacheSpace
         }
     }
+
+    /**
+     * Returns true if at least some audio bytes for [source] are already stored on disk
+     * (in the active quality or any fallback quality). Used for offline playback routing.
+     */
+    fun hasCachedAudio(source: String): Boolean {
+        if (!cacheEnabled.value) return false
+        val raw = normalizeSourceId(source) ?: return false
+        val cache = runCatching { getOrCreateCache() }.getOrNull() ?: return false
+        val preferredKey = "${raw}#audio_v2#${sessionStore.audioQuality.value.id}"
+        if (hasCachedData(cache, preferredKey)) return true
+        return findAnyCachedKey(cache, raw) != null
+    }
+
+    /**
+     * Returns true if the entire audio stream for [source] is cached on disk,
+     * allowing background prefetching to skip unnecessary InnerTube network calls.
+     */
+    fun isTrackFullyCached(source: String): Boolean {
+        if (!cacheEnabled.value) return false
+        val raw = normalizeSourceId(source) ?: return false
+        val cache = simpleCache ?: return false
+        val preferredKey = "${raw}#audio_v2#${sessionStore.audioQuality.value.id}"
+        if (isKeyFullyCached(cache, preferredKey)) return true
+        return runCatching {
+            val prefix = "$raw#audio_v2#"
+            cache.keys.any { key -> key.startsWith(prefix) && isKeyFullyCached(cache, key) }
+        }.getOrDefault(false)
+    }
+
+    private fun normalizeSourceId(source: String): String? {
+        val trimmed = source.trim()
+        if (trimmed.isBlank()) return null
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
+        val id = if (uri != null && uri.scheme == HARMIX_SCHEME) {
+            extractStableId(uri)
+        } else {
+            extractVideoIdFromUrl(trimmed) ?: trimmed
+        }
+        return id.takeIf { it.isNotBlank() }
+    }
+
+    private fun hasCachedData(cache: SimpleCache, key: String): Boolean =
+        runCatching {
+            cache.getCachedSpans(key).any { it.isCached && it.length > 0L }
+        }.getOrDefault(false)
+
+    private fun isKeyFullyCached(cache: SimpleCache, key: String): Boolean =
+        runCatching {
+            val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+            if (contentLength <= 0L) return@runCatching false
+            val cachedBytes = cache.getCachedSpans(key)
+                .filter { it.isCached }
+                .sumOf { it.length }
+            cachedBytes >= contentLength
+        }.getOrDefault(false)
+
+    private fun findAnyCachedKey(cache: SimpleCache, rawId: String): String? =
+        runCatching {
+            val prefix = "$rawId#audio_v2#"
+            val matching = cache.keys.filter { it.startsWith(prefix) && hasCachedData(cache, it) }
+            matching.firstOrNull { isKeyFullyCached(cache, it) } ?: matching.firstOrNull()
+        }.getOrNull()
 
     fun refreshUsage() {
         ioScope.launch {

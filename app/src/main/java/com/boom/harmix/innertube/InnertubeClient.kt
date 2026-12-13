@@ -1,6 +1,7 @@
 package com.boom.harmix.innertube
 
 import com.boom.harmix.core.NetworkMonitor
+import com.boom.harmix.core.OfflineException
 import com.boom.harmix.diagnostics.AppLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -23,7 +24,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
@@ -106,8 +110,9 @@ class InnertubeClient @Inject constructor(
      * - Keeps unauthenticated clients isolated from WEB_REMIX cookies/visitorData.
      * - Probes each candidate with a bounded 64KB range GET matching ChunkedDataSource.
      */
-    fun resolveAudioStreamBlocking(videoId: String): ResolvedAudioStream? {
+    fun resolveAudioStreamBlocking(videoId: String, excludeClient: String? = null): ResolvedAudioStream? {
         if (videoId.isBlank()) return null
+        if (!networkMonitor.isOnline()) throw OfflineException()
         val locale = Locale.getDefault()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.ifBlank { "US" }
@@ -116,18 +121,20 @@ class InnertubeClient @Inject constructor(
         val preferredId = sessionStore.preferredAudioClient()
 
         // Order: 1) sticky preferred healthy client, 2) other healthy clients, 3) cooled-down clients
-        val orderedProfiles = AUDIO_PLAYER_CLIENTS.sortedWith(
-            compareBy<AudioPlayerProfile>(
-                { profile ->
-                    val cooldownUntil = failedAudioClients[profile.profileId] ?: 0L
-                    when {
-                        cooldownUntil > now -> 2
-                        profile.profileId == preferredId -> 0
-                        else -> 1
+        val orderedProfiles = AUDIO_PLAYER_CLIENTS
+            .filterNot { excludeClient != null && it.profileId == excludeClient }
+            .sortedWith(
+                compareBy<AudioPlayerProfile>(
+                    { profile ->
+                        val cooldownUntil = failedAudioClients[profile.profileId] ?: 0L
+                        when {
+                            cooldownUntil > now -> 2
+                            profile.profileId == preferredId -> 0
+                            else -> 1
+                        }
                     }
-                }
+                )
             )
-        )
 
         val failureSummary = mutableListOf<String>()
 
@@ -216,7 +223,9 @@ class InnertubeClient @Inject constructor(
                         ?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
                     failureSummary.add("${profile.profileId}=$status")
                     AppLogger.d(TAG, "Audio player ${profile.profileId} skipped ($status: $reason) for $videoId")
-                    if (status == "LOGIN_REQUIRED" || status == "UNPLAYABLE" || status == "ERROR") {
+                    // Only cooldown on bot-check / global client errors, NOT per-track UNPLAYABLE
+                    // so healthy clients like VISIONOS remain primary for the very next song.
+                    if (status == "LOGIN_REQUIRED" || status == "ERROR") {
                         failedAudioClients[profile.profileId] = now + SINGLE_TRACK_COOLDOWN_MS
                     }
                     continue
@@ -274,12 +283,32 @@ class InnertubeClient @Inject constructor(
                 failureSummary.add("${profile.profileId}=PROBE_FAIL")
                 failedAudioClients[profile.profileId] = now + CLIENT_COOLDOWN_MS
             } catch (e: Exception) {
+                if (isConnectivityException(e)) {
+                    AppLogger.d(TAG, "Audio player ${profile.profileId} network error for $videoId: ${e.message}")
+                    throw OfflineException()
+                }
                 failureSummary.add("${profile.profileId}=ERR")
                 AppLogger.d(TAG, "Audio player ${profile.profileId} error for $videoId: ${e.message}")
             }
         }
         AppLogger.w(TAG, "All InnerTube audio clients skipped for $videoId (${failureSummary.joinToString(", ")})")
         return null
+    }
+
+    private fun isConnectivityException(error: Throwable?): Boolean {
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is OfflineException ||
+                cur is UnknownHostException ||
+                cur is ConnectException ||
+                cur is SocketTimeoutException ||
+                cur is NoRouteToHostException
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     /**

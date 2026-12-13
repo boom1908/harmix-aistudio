@@ -2,9 +2,11 @@
 
 package com.boom.harmix.playback
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
@@ -30,7 +32,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import com.boom.harmix.core.NetworkMonitor
+import com.boom.harmix.core.OfflineException
 import com.boom.harmix.diagnostics.AppLogger
+import com.boom.harmix.extractor.AudioStreamResult
 import com.boom.harmix.extractor.YtDlpRepository
 import com.boom.harmix.innertube.extractVideoIdFromUrl
 import com.boom.harmix.widget.NowPlayingWidget
@@ -50,6 +55,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -82,10 +91,14 @@ class HarmixPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var playbackHistoryTracker: PlaybackHistoryTracker
 
+    @Inject
+    lateinit var networkMonitor: NetworkMonitor
+
     private lateinit var player: ExoPlayer
     private var librarySession: MediaLibrarySession? = null
     private var widgetUpdateJob: Job? = null
     private var historyTrackerJob: Job? = null
+    private var recoveryGuardJob: Job? = null
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -95,6 +108,13 @@ class HarmixPlaybackService : MediaLibraryService() {
 
     @Volatile
     private var activeHlsHeaders: Map<String, String> = emptyMap()
+
+    // Keeps the MediaSession foreground notification alive across brief automatic error recovery
+    // so Android 12–15 never drops foreground mode and blocks restart in the background.
+    @Volatile
+    private var isRecoveringPlayback: Boolean = false
+
+    private data class StreamRefreshTag(val source: String, val clientName: String)
 
     override fun onCreate() {
         super.onCreate()
@@ -127,7 +147,12 @@ class HarmixPlaybackService : MediaLibraryService() {
         // CRITICAL: Do NOT call .setUserAgent(...) on OkHttpDataSource.Factory because Media3
         // overwrites dataSpec.httpRequestHeaders["User-Agent"] when factory userAgent != null.
         val okHttpFactory = OkHttpDataSource.Factory(streamHttpClient)
-        val chunkedFactory = ChunkedDataSource.Factory(okHttpFactory)
+        val chunkedFactory = ChunkedDataSource.Factory(
+            upstream = okHttpFactory,
+            onHttpErrorRefresh = { failedSpec, responseCode ->
+                refreshBlockedStream(failedSpec, responseCode)
+            }
+        )
 
         val resolvingFactory = ResolvingDataSource.Factory(
             DefaultDataSource.Factory(this, chunkedFactory),
@@ -137,12 +162,13 @@ class HarmixPlaybackService : MediaLibraryService() {
         // with zero InnerTube calls when "Cache Songs" is enabled in Settings.
         val mediaDataSourceFactory = audioCacheManager.wrapDataSourceFactory(resolvingFactory)
 
-        // Start playing quickly (~0.6s buffered) and buffer up to 3 minutes ahead (~3.5 MB RAM)
-        // over the initial warm HTTP/2 connection so tracks rarely stall or rebuffer mid-song.
+        // Start playing quickly (~0.6s buffered) and buffer up to 6 minutes ahead (~5–6 MB)
+        // over the initial warm HTTP/2 connection so entire typical songs finish downloading
+        // up front: prevents mid-song 403s AND guarantees 100% full-song on-disk caching.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 /* minBufferMs = */ 30_000,
-                /* maxBufferMs = */ 180_000,
+                /* maxBufferMs = */ 360_000,
                 /* bufferForPlaybackMs = */ 600,
                 /* bufferForPlaybackAfterRebufferMs = */ 1_200
             )
@@ -180,6 +206,7 @@ class HarmixPlaybackService : MediaLibraryService() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    endRecoveryWindow()
                     player.currentMediaItem?.mediaId?.let { retryAttemptsByMediaId.remove(it) }
                     startHistoryTrackingLoop()
                 } else {
@@ -206,9 +233,11 @@ class HarmixPlaybackService : MediaLibraryService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
+                    endRecoveryWindow()
                     player.currentMediaItem?.mediaId?.let { retryAttemptsByMediaId.remove(it) }
                 }
                 if (playbackState == Player.STATE_ENDED) {
+                    endRecoveryWindow()
                     val durSec = (player.duration / 1000L).coerceAtLeast(0L)
                     playbackHistoryTracker.onTrackEndedOrSwitched(durSec)
                     stopHistoryTrackingLoop()
@@ -238,16 +267,63 @@ class HarmixPlaybackService : MediaLibraryService() {
         requestWidgetUpdate()
     }
 
+    private fun beginRecoveryWindow() {
+        isRecoveringPlayback = true
+        recoveryGuardJob?.cancel()
+        recoveryGuardJob = serviceScope.launch {
+            delay(RECOVERY_GUARD_TIMEOUT_MS)
+            isRecoveringPlayback = false
+        }
+    }
+
+    private fun endRecoveryWindow() {
+        isRecoveringPlayback = false
+        recoveryGuardJob?.cancel()
+        recoveryGuardJob = null
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val keepForeground = startInForegroundRequired || isRecoveringPlayback
+        try {
+            super.onUpdateNotification(session, keepForeground)
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            ) {
+                AppLogger.w(TAG, "Background FGS start blocked by OS; keeping media notification non-foreground")
+                runCatching { super.onUpdateNotification(session, false) }
+            } else {
+                throw e
+            }
+        }
+    }
+
     private fun handlePlaybackError(error: PlaybackException) {
         val currentItem = player.currentMediaItem
         val currentIndex = player.currentMediaItemIndex
+        val resumePositionMs = player.currentPosition.coerceAtLeast(0L)
         val mediaId = currentItem?.mediaId.orEmpty()
-        val source = currentItem?.requestMetadata?.mediaUri?.toString()
-            ?: currentItem?.localConfiguration?.uri?.let { uri ->
-                if (uri.scheme == HARMIX_SCHEME) Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
-                else null
+        val source = extractSourceFromMediaItem(currentItem) ?: mediaId
+
+        // Offline / firewall / DNS timeout: NEVER evict disk cache, NEVER demote healthy clients,
+        // and NEVER cascade timeouts across every uncached track in the queue.
+        if (isNetworkOrOfflineError(error)) {
+            AppLogger.w(TAG, "Offline/network error for $mediaId — preserving cache")
+            if (audioCacheManager.cacheEnabled.value && currentIndex != androidx.media3.common.C.INDEX_UNSET) {
+                val nextCachedIndex = findNextCachedQueueIndex(currentIndex + 1)
+                if (nextCachedIndex != null) {
+                    AppLogger.i(TAG, "Offline mode: jumping to next cached track at index $nextCachedIndex")
+                    beginRecoveryWindow()
+                    player.seekTo(nextCachedIndex, 0L)
+                    player.prepare()
+                    player.play()
+                    return
+                }
             }
-            ?: mediaId
+            endRecoveryWindow()
+            player.pause()
+            return
+        }
 
         val httpError = findHttpStatusCause(error)
         val isHttpBlocked = httpError != null && (httpError.responseCode == 403 || httpError.responseCode == 410)
@@ -261,8 +337,10 @@ class HarmixPlaybackService : MediaLibraryService() {
         if (mediaId.isNotBlank() && currentIndex != androidx.media3.common.C.INDEX_UNSET) {
             retryAttemptsByMediaId[mediaId] = attempt
 
-            // Attempt 1: Evict any partial cached entry cleanly, then retry with the next healthy client
+            // Attempt 1: Evict partial/corrupt cached entry, then retry with the next healthy client
+            // while keeping foreground notification alive and preserving playback position.
             if (attempt == 1 && currentItem?.localConfiguration?.mimeType != MimeTypes.APPLICATION_M3U8) {
+                beginRecoveryWindow()
                 AppLogger.i(TAG, "Retrying $mediaId with next audio client after ${error.errorCodeName}")
                 serviceScope.launch {
                     if (source.isNotBlank()) {
@@ -272,7 +350,12 @@ class HarmixPlaybackService : MediaLibraryService() {
                         player.currentMediaItem?.mediaId == mediaId
                     ) {
                         player.prepare()
+                        if (resumePositionMs > 2_000L) {
+                            player.seekTo(currentIndex, resumePositionMs)
+                        }
                         player.play()
+                    } else {
+                        endRecoveryWindow()
                     }
                 }
                 return
@@ -280,6 +363,7 @@ class HarmixPlaybackService : MediaLibraryService() {
 
             // Attempt 2: Try HLS (.m3u8) fallback stream via media3-exoplayer-hls
             if (attempt == 2 && source.isNotBlank()) {
+                beginRecoveryWindow()
                 serviceScope.launch {
                     val hls = ytDlpRepository.getHlsFallbackStream(source)
                     val activeItem = player.currentMediaItem
@@ -296,6 +380,9 @@ class HarmixPlaybackService : MediaLibraryService() {
                             .build()
                         player.replaceMediaItem(currentIndex, hlsItem)
                         player.prepare()
+                        if (resumePositionMs > 2_000L) {
+                            player.seekTo(currentIndex, resumePositionMs)
+                        }
                         player.play()
                     } else {
                         skipToNextIfAvailable()
@@ -310,10 +397,57 @@ class HarmixPlaybackService : MediaLibraryService() {
 
     private fun skipToNextIfAvailable() {
         if (player.hasNextMediaItem()) {
+            beginRecoveryWindow()
             player.seekToNextMediaItem()
             player.prepare()
             player.play()
+        } else {
+            endRecoveryWindow()
         }
+    }
+
+    private fun findNextCachedQueueIndex(startIndex: Int): Int? {
+        val count = player.mediaItemCount
+        if (startIndex < 0 || startIndex >= count) return null
+        for (idx in startIndex until count) {
+            val item = runCatching { player.getMediaItemAt(idx) }.getOrNull() ?: continue
+            val itemSource = extractSourceFromMediaItem(item) ?: continue
+            if (audioCacheManager.hasCachedAudio(itemSource)) {
+                return idx
+            }
+        }
+        return null
+    }
+
+    private fun extractSourceFromMediaItem(item: MediaItem?): String? {
+        if (item == null) return null
+        return item.requestMetadata.mediaUri?.toString()
+            ?: item.localConfiguration?.uri?.let { uri ->
+                if (uri.scheme == HARMIX_SCHEME) Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
+                else null
+            }
+            ?: item.mediaId.takeIf { it.isNotBlank() }
+    }
+
+    private fun isNetworkOrOfflineError(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        ) {
+            return true
+        }
+        var cur: Throwable? = error
+        while (cur != null) {
+            if (cur is OfflineException ||
+                cur is UnknownHostException ||
+                cur is ConnectException ||
+                cur is SocketTimeoutException ||
+                cur is NoRouteToHostException
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
     }
 
     private fun findHttpStatusCause(error: Throwable?): HttpDataSource.InvalidResponseCodeException? {
@@ -345,36 +479,56 @@ class HarmixPlaybackService : MediaLibraryService() {
         val source = Uri.decode(uri.schemeSpecificPart.removePrefix("//"))
         return try {
             val result = ytDlpRepository.getAudioStreamUrlBlocking(source)
-            resolvedClientBySource[source] = result.clientName
-            val builder = dataSpec.buildUpon().setUri(result.url.toUri())
-            val headers = HashMap(dataSpec.httpRequestHeaders)
-            result.headers.forEach { (k, v) ->
-                if (v.isNotBlank()) headers[k] = v
-            }
-            if (!result.userAgent.isNullOrBlank()) {
-                headers["User-Agent"] = result.userAgent
-            }
-            if (headers.isNotEmpty()) {
-                builder.setHttpRequestHeaders(headers)
-            }
-            builder.build()
+            buildResolvedDataSpec(dataSpec, source, result)
         } catch (e: Exception) {
             throw IOException(e.message ?: "Could not resolve audio stream", e)
         }
     }
 
+    private fun refreshBlockedStream(failedSpec: DataSpec, responseCode: Int): DataSpec? {
+        val tag = failedSpec.customData as? StreamRefreshTag ?: return null
+        AppLogger.i(TAG, "Refreshing ${tag.source} inline after HTTP $responseCode from ${tag.clientName}")
+        val fresh = ytDlpRepository.refreshAudioStreamBlocking(tag.source, tag.clientName) ?: return null
+        return buildResolvedDataSpec(failedSpec, tag.source, fresh)
+    }
+
+    private fun buildResolvedDataSpec(
+        baseSpec: DataSpec,
+        source: String,
+        result: AudioStreamResult
+    ): DataSpec {
+        resolvedClientBySource[source] = result.clientName
+        val builder = baseSpec.buildUpon()
+            .setUri(result.url.toUri())
+            .setCustomData(StreamRefreshTag(source, result.clientName))
+        val headers = HashMap(baseSpec.httpRequestHeaders)
+        result.headers.forEach { (k, v) ->
+            if (v.isNotBlank()) headers[k] = v
+        }
+        if (!result.userAgent.isNullOrBlank()) {
+            headers["User-Agent"] = result.userAgent
+        }
+        if (headers.isNotEmpty()) {
+            builder.setHttpRequestHeaders(headers)
+        }
+        return builder.build()
+    }
+
     private fun prefetchUpcoming() {
+        if (!networkMonitor.isOnline()) return
         val nextIndex = player.nextMediaItemIndex
         if (nextIndex == androidx.media3.common.C.INDEX_UNSET) return
-        val nextId = runCatching { player.getMediaItemAt(nextIndex).mediaId }.getOrNull() ?: return
-        if (nextId.isBlank()) return
+        val nextItem = runCatching { player.getMediaItemAt(nextIndex) }.getOrNull() ?: return
+        val nextSource = extractSourceFromMediaItem(nextItem) ?: return
+        if (nextSource.isBlank()) return
+        if (audioCacheManager.isTrackFullyCached(nextSource)) return
         serviceScope.launch {
             try {
-                ytDlpRepository.prefetch(nextId)
+                ytDlpRepository.prefetch(nextSource)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Prefetch skipped for $nextId: ${e.message}")
+                Log.w(TAG, "Prefetch skipped for $nextSource: ${e.message}")
             }
         }
     }
@@ -485,6 +639,7 @@ class HarmixPlaybackService : MediaLibraryService() {
     private companion object {
         const val TAG = "HarmixPlayback"
         const val HARMIX_SCHEME = "harmix"
+        const val RECOVERY_GUARD_TIMEOUT_MS = 15_000L
         const val FALLBACK_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
 
